@@ -95,6 +95,7 @@ export interface WorkDetail {
   canDownload: boolean;
   canEdit: boolean;
   review: null | { result: string; reason: string | null; created_at: string; teacher_name: string | null };
+  assignment: null | { id: number; title: string };
 }
 
 export const STATUS_LABEL: Record<StudentStatus, string> = {
@@ -124,3 +125,41 @@ export const formatDate = (s: string | null) => (s ? s.slice(0, 10).replace(/-/g
 
 export const standingLabel = (status: StudentStatus, grade: number) =>
   status === "enrolled" ? `재학 ${grade}학년` : STATUS_LABEL[status];
+
+export type CollectionKind = "festival" | "monthly" | "custom";
+export const KIND_LABEL: Record<CollectionKind, string> = {
+  festival: "축제 전시",
+  monthly: "이달의 작품",
+  custom: "기획 전시",
+};
+
+export interface Collection {
+  id: number;
+  title: string;
+  kind: CollectionKind;
+  description: string;
+  isPublic: boolean;
+  slideSeconds: number;
+  createdAt: string;
+  updatedAt: string;
+  itemCount: number;
+  coverId: string | null;
+}
+
+export interface CollectionWork extends WorkCardData {
+  summary: string;
+  hasDemo: boolean;
+}
+
+export interface Assignment {
+  id: number;
+  title: string;
+  description: string;
+  schoolYear: number;
+  grade: number | null;
+  dueDate: string | null;
+  isOpen: boolean;
+  createdAt: string;
+  teacherName: string | null;
+  counts: { total: number; approved: number; pending: number };
+}

@@ -64,6 +64,7 @@ export default function WorkDetailPage() {
             · {work.schoolYear}학년도 {work.grade}학년 작품
             {work.approvedAt && ` · ${formatDate(work.approvedAt)} 공개`}
           </p>
+          {work.assignment && <p className="small"><span className="tag">과제</span> {work.assignment.title}</p>}
         </div>
         <div className="row">
           {work.status !== "approved" && <StatusBadge status={work.status} />}

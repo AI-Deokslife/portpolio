@@ -13,7 +13,7 @@ function cohortStanding(cohort: number, schoolYear: number, settings: SchoolSett
   return studentStanding(cohort, "auto", schoolYear, settings);
 }
 
-interface CardRow {
+export interface CardRow {
   id: number;
   title: string;
   tech_tags: string;
@@ -27,14 +27,14 @@ interface CardRow {
   cover_id: string | null;
 }
 
-const CARD_SELECT = `
+export const CARD_SELECT = `
   SELECT w.id, w.title, w.tech_tags, w.ai_tools, w.grade_at_creation, w.approved_at,
          s.real_name, s.admission_year, s.student_no,
          (SELECT COUNT(*) - 1 FROM work_members m WHERE m.work_id = w.id) AS coauthors,
          (SELECT f.id FROM work_files f WHERE f.work_id = w.id AND f.kind = 'cover' LIMIT 1) AS cover_id
     FROM works w JOIN students s ON s.user_id = w.owner_id`;
 
-const toCard = (w: CardRow, staff: boolean) => ({
+export const toCard = (w: CardRow, staff: boolean) => ({
   id: w.id,
   title: w.title,
   techTags: parseList(w.tech_tags),

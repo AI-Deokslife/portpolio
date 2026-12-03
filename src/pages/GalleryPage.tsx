@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { api, errorMessage, type WorkCardData } from "../api";
+import { Link, useSearchParams } from "react-router-dom";
+import { api, errorMessage, type Collection, type CollectionWork, type WorkCardData } from "../api";
 import { WorkCard } from "../components";
 
 export default function GalleryPage() {
@@ -16,8 +16,13 @@ export default function GalleryPage() {
   const [hasMore, setHasMore] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [featured, setFeatured] = useState<{ collection: Collection | null; works: CollectionWork[] } | null>(null);
 
   useEffect(() => {
+    api
+      .get<{ collection: Collection | null; works: CollectionWork[] }>("/api/featured")
+      .then(setFeatured)
+      .catch(() => {});
     api
       .get<{ cohorts: { cohort: number; count: number }[]; programYears: number }>("/api/cohorts")
       .then((r) => {
@@ -67,6 +72,24 @@ export default function GalleryPage() {
         </h1>
         <p className="muted">학생들이 생성형 AI를 활용해 직접 기획하고 만든 작품을 모았습니다.</p>
       </section>
+
+      {featured?.collection && !cohort && !grade && !q && (
+        <section className="featured">
+          <div className="featured-head">
+            <h2>
+              <span className="featured-badge">이달의 작품</span> {featured.collection.title}
+            </h2>
+            <Link to={`/collections/${featured.collection.id}`} className="small">
+              전체 보기 →
+            </Link>
+          </div>
+          <div className="featured-row">
+            {featured.works.map((w) => (
+              <WorkCard key={w.id} w={w} />
+            ))}
+          </div>
+        </section>
+      )}
 
       <form
         className="filters"

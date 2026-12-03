@@ -23,6 +23,7 @@ export interface WorkRow {
   updated_at: string;
   submitted_at: string | null;
   approved_at: string | null;
+  assignment_id: number | null;
 }
 
 export interface FileRow {
@@ -103,6 +104,10 @@ export async function workDetail(db: D1Database, user: CurrentUser | null, work:
       .all<FileRow>(),
   ]);
 
+  const assignment = work.assignment_id
+    ? await db.prepare("SELECT id, title FROM assignments WHERE id = ?").bind(work.assignment_id).first<{ id: number; title: string }>()
+    : null;
+
   const review = download
     ? await db
         .prepare(
@@ -146,6 +151,7 @@ export async function workDetail(db: D1Database, user: CurrentUser | null, work:
     hasSource: files.some((f) => f.kind === "source"),
     canDownload: download,
     canEdit: !!user?.student?.canWrite && user.id === work.owner_id,
+    assignment,
     review,
   };
 }

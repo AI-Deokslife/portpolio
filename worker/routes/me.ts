@@ -2,13 +2,14 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../env";
 import { requireStudentWriter, requireUser } from "../auth";
-import { body, optStr, optUrl, str, strList } from "../lib/validate";
+import { body, int, optStr, optUrl, str, strList } from "../lib/validate";
 import { checkFile, isFileKind, MAX_FILE_SIZE, MAX_PER_KIND } from "../lib/files";
 import { getOwnWork, markResubmitIfApproved, missingForSubmit, type FileRow } from "../works";
 import { currentClassId, ensureClasses } from "../classes";
 import { publicName, studentCode } from "../lib/mask";
 import { studentStanding, type StatusOverride } from "../lib/school";
 import type { SchoolContext } from "../env";
+import { checkAssignment } from "./assignments";
 
 export const meRoutes = new Hono<AppEnv>();
 
@@ -62,6 +63,7 @@ function readWorkFields(b: Record<string, unknown>) {
     githubUrl: optUrl(b.githubUrl, "GitHub 링크"),
     youtubeUrl: optUrl(b.youtubeUrl, "영상 링크"),
     coauthorCodes: strList(b.coauthorCodes, "공동 제작자", 5, 10),
+    assignmentId: b.assignmentId == null || b.assignmentId === "" ? null : int(b.assignmentId, "과제", 1, Number.MAX_SAFE_INTEGER),
   };
 }
 
@@ -123,12 +125,14 @@ meRoutes.post("/works", async (c) => {
   const school = c.get("school");
   const { schoolYear } = school;
   const coauthors = await resolveCoauthors(c.env.DB, f.coauthorCodes, user.id, school);
+  if (f.assignmentId) await checkAssignment(c.env.DB, f.assignmentId, user.student!.grade, school);
   await ensureClasses(c.env.DB, schoolYear, school.settings);
   const classId = await currentClassId(c.env.DB, user.id, schoolYear);
   const created = await c.env.DB.prepare(
     `INSERT INTO works (owner_id, title, description, ai_tools, ai_process, tech_tags,
-                        demo_url, github_url, youtube_url, school_year_at_creation, grade_at_creation, class_id_at_creation)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                        demo_url, github_url, youtube_url, school_year_at_creation, grade_at_creation, class_id_at_creation,
+                        assignment_id)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       user.id,
@@ -143,6 +147,7 @@ meRoutes.post("/works", async (c) => {
       schoolYear,
       user.student!.grade,
       classId,
+      f.assignmentId,
     )
     .first<{ id: number }>();
   await c.env.DB.batch(
@@ -162,6 +167,11 @@ meRoutes.put("/works/:id{[0-9]+}", async (c) => {
   const work = await getOwnWork(c.env.DB, user, Number(c.req.param("id")));
   const f = readWorkFields(await body(c));
   const coauthors = await resolveCoauthors(c.env.DB, f.coauthorCodes, user.id, c.get("school"));
+  const currentAssignment = (await c.env.DB.prepare("SELECT assignment_id FROM works WHERE id = ?").bind(work.id).first<{ assignment_id: number | null }>())?.assignment_id ?? null;
+  // 바뀔 때만 확인 (이미 연결된 과제는 마감되어도 유지)
+  if (f.assignmentId && f.assignmentId !== currentAssignment) {
+    await checkAssignment(c.env.DB, f.assignmentId, user.student!.grade, c.get("school"));
+  }
   const { results: current } = await c.env.DB.prepare(
     "SELECT student_id FROM work_members WHERE work_id = ? AND student_id != ?",
   )
@@ -171,7 +181,7 @@ meRoutes.put("/works/:id{[0-9]+}", async (c) => {
   const membersChanged = JSON.stringify(before) !== JSON.stringify([...coauthors].sort());
   await c.env.DB.prepare(
     `UPDATE works SET title = ?, description = ?, ai_tools = ?, ai_process = ?, tech_tags = ?,
-                      demo_url = ?, github_url = ?, youtube_url = ?, updated_at = datetime('now')
+                      demo_url = ?, github_url = ?, youtube_url = ?, assignment_id = ?, updated_at = datetime('now')
       WHERE id = ?`,
   )
     .bind(
@@ -183,6 +193,7 @@ meRoutes.put("/works/:id{[0-9]+}", async (c) => {
       f.demoUrl,
       f.githubUrl,
       f.youtubeUrl,
+      f.assignmentId,
       work.id,
     )
     .run();

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, errorMessage, fileUrl, formatSize, type FileKind, type WorkDetail, type WorkFile } from "../api";
+import { api, errorMessage, fileUrl, formatSize, type Assignment, type FileKind, type WorkDetail, type WorkFile } from "../api";
 import { StatusBadge, TagInput } from "../components";
 
 const AI_SUGGESTIONS = ["ChatGPT", "Claude", "Gemini", "GitHub Copilot", "Cursor", "Midjourney", "Suno"];
@@ -24,6 +24,7 @@ interface Form {
   githubUrl: string;
   youtubeUrl: string;
   coauthors: { code: string; name: string }[];
+  assignmentId: number | null;
 }
 
 const EMPTY: Form = {
@@ -36,6 +37,7 @@ const EMPTY: Form = {
   githubUrl: "",
   youtubeUrl: "",
   coauthors: [],
+  assignmentId: null,
 };
 
 export default function WorkEditPage() {
@@ -46,6 +48,14 @@ export default function WorkEditPage() {
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [assignments, setAssignments] = useState<Assignment[]>([]);
+
+  useEffect(() => {
+    api
+      .get<{ assignments: Assignment[] }>("/api/me/assignments")
+      .then((r) => setAssignments(r.assignments))
+      .catch(() => {});
+  }, []);
 
   const load = async () => {
     if (!id) return;
@@ -62,6 +72,7 @@ export default function WorkEditPage() {
         githubUrl: w.githubUrl ?? "",
         youtubeUrl: w.youtubeUrl ?? "",
         coauthors: w.authors.filter((a) => !a.isOwner).map((a) => ({ code: a.code, name: a.name })),
+        assignmentId: w.assignment?.id ?? null,
       });
     } catch (e) {
       setError(errorMessage(e));
@@ -172,6 +183,26 @@ export default function WorkEditPage() {
             placeholder="무엇을, 왜 만들었는지, 어떤 기능이 있는지 적어 주세요."
           />
         </label>
+        {(assignments.length > 0 || work?.assignment) && (
+          <label>
+            과제 <span className="muted small">(수업 과제로 만든 작품이면 선택)</span>
+            <select
+              value={form.assignmentId ?? ""}
+              onChange={(e) => set("assignmentId", e.target.value ? Number(e.target.value) : null)}
+            >
+              <option value="">과제와 관계없음 (자유 작품)</option>
+              {work?.assignment && !assignments.some((a) => a.id === work.assignment!.id) && (
+                <option value={work.assignment.id}>{work.assignment.title} (마감됨)</option>
+              )}
+              {assignments.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.title}
+                  {a.dueDate ? ` — 마감 ${a.dueDate.replace(/-/g, ".")}` : ""}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <div className="field">
           <span>사용한 AI 도구 *</span>
           <TagInput value={form.aiTools} onChange={(v) => set("aiTools", v)} suggestions={AI_SUGGESTIONS} placeholder="입력 후 Enter" />

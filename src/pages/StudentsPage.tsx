@@ -177,6 +177,14 @@ export default function StudentsPage() {
                       <Link className="small" to={`/admin/students/${s.id}/works/new`}>
                         작품 등록
                       </Link>
+                      {s.approvedCount > 0 && (
+                        <>
+                          {" "}
+                          <a className="small" href={`/api/admin/export/students/${s.id}`}>
+                            작품 받기
+                          </a>
+                        </>
+                      )}
                     </td>
                   </tr>
                 ))}

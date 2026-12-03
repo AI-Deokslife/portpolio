@@ -94,6 +94,44 @@ adminRoutes.post("/works/:id{[0-9]+}/review", async (c) => {
   return c.json({ ok: true });
 });
 
+/**
+ * 일괄 승인·반려 (승인 대기 작품만). 승인은 실명 노출 확인 필수, 반려는 공통 사유 필수.
+ * 상태가 바뀐 작품(이미 처리됨 등)은 건너뛰고 개수를 알려 준다.
+ */
+adminRoutes.post("/works/bulk-review", async (c) => {
+  const teacher = requireStaff(c);
+  const b = await body(c);
+  const result = b.result === "approved" ? "approved" : b.result === "rejected" ? "rejected" : null;
+  if (!result) throw new HTTPException(400, { message: "승인 또는 반려를 선택해 주세요." });
+  if (!Array.isArray(b.workIds) || !b.workIds.length || b.workIds.length > 100) {
+    throw new HTTPException(400, { message: "작품을 1~100개 선택해 주세요." });
+  }
+  const ids = [...new Set(b.workIds.map((v) => int(v, "작품", 1, Number.MAX_SAFE_INTEGER)))];
+  const reason = optStr(b.reason, "사유", 1000);
+  const checked = bool(b.nameExposureChecked);
+  if (result === "approved" && !checked) throw new HTTPException(400, { message: "실명 노출 여부를 확인했다고 체크해 주세요." });
+  if (result === "rejected" && !reason) throw new HTTPException(400, { message: "반려 사유를 입력해 주세요." });
+  const db = c.env.DB;
+  const { results } = await db
+    .prepare(`SELECT id FROM works WHERE status = 'pending' AND id IN (${ids.map(() => "?").join(",")})`)
+    .bind(...ids)
+    .all<{ id: number }>();
+  const target = results.map((r) => r.id);
+  if (target.length) {
+    await db.batch(
+      target.flatMap((id) => [
+        db
+          .prepare("INSERT INTO reviews (work_id, teacher_id, result, reason, name_exposure_checked) VALUES (?, ?, ?, ?, ?)")
+          .bind(id, teacher.id, result, reason || null, checked ? 1 : 0),
+        result === "approved"
+          ? db.prepare("UPDATE works SET status = 'approved', approved_at = datetime('now') WHERE id = ? AND status = 'pending'").bind(id)
+          : db.prepare("UPDATE works SET status = 'rejected' WHERE id = ? AND status = 'pending'").bind(id),
+      ]),
+    );
+  }
+  return c.json({ ok: true, done: target.length, skipped: ids.length - target.length });
+});
+
 /** 승인된 작품 공개 중단 (반려 상태로 되돌림) */
 adminRoutes.post("/works/:id{[0-9]+}/unpublish", async (c) => {
   const teacher = requireStaff(c);

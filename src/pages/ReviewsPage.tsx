@@ -24,11 +24,15 @@ export default function ReviewsPage() {
   const [works, setWorks] = useState<PendingWork[] | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [error, setError] = useState("");
+  const [picked, setPicked] = useState<Set<number>>(new Set());
 
   const load = () =>
     api
       .get<{ works: PendingWork[] }>("/api/admin/reviews")
-      .then((r) => setWorks(r.works))
+      .then((r) => {
+        setWorks(r.works);
+        setPicked((p) => new Set([...p].filter((id) => r.works.some((w) => w.id === id))));
+      })
       .catch((e) => setError(errorMessage(e)));
 
   useEffect(() => {
@@ -42,11 +46,38 @@ export default function ReviewsPage() {
       </div>
       {error && <p className="error">{error}</p>}
       {works?.length === 0 && <p className="center muted">승인을 기다리는 작품이 없습니다. 👍</p>}
+      {works && works.length > 1 && (
+        <BulkBar
+          works={works}
+          picked={picked}
+          setPicked={setPicked}
+          onDone={() => {
+            setSelected(null);
+            load();
+          }}
+        />
+      )}
       <div className="review-layout">
         <div className="list">
           {works?.map((w) => (
+            <div key={w.id} className="review-row">
+              {works.length > 1 && (
+                <input
+                  type="checkbox"
+                  className="review-pick"
+                  aria-label={`${w.title} 선택`}
+                  checked={picked.has(w.id)}
+                  onChange={(e) =>
+                    setPicked((p) => {
+                      const n = new Set(p);
+                      if (e.target.checked) n.add(w.id);
+                      else n.delete(w.id);
+                      return n;
+                    })
+                  }
+                />
+              )}
             <button
-              key={w.id}
               className={`list-item selectable ${selected === w.id ? "selected" : ""}`}
               onClick={() => setSelected(w.id)}
             >
@@ -61,6 +92,7 @@ export default function ReviewsPage() {
                 {w.isResubmission && <span className="tag tag-warn">변경 사항 재승인</span>}
               </div>
             </button>
+            </div>
           ))}
         </div>
         {selected && (
@@ -173,6 +205,76 @@ function ReviewPanel({ id, onDone }: { id: number; onDone: () => void }) {
           반려
         </button>
       </div>
+    </div>
+  );
+}
+
+/** 여러 작품 한꺼번에 승인·반려. 각 작품을 열어 보지 않아도 되도록 실명 확인 책임을 분명히 한다 */
+function BulkBar({
+  works,
+  picked,
+  setPicked,
+  onDone,
+}: {
+  works: PendingWork[];
+  picked: Set<number>;
+  setPicked: (s: Set<number>) => void;
+  onDone: () => void;
+}) {
+  const [checked, setChecked] = useState(false);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const allPicked = works.length > 0 && works.every((w) => picked.has(w.id));
+
+  async function run(result: "approved" | "rejected") {
+    const n = picked.size;
+    if (!confirm(`선택한 ${n}개 작품을 ${result === "approved" ? "승인(공개)" : "반려"}할까요?`)) return;
+    setBusy(true);
+    setMsg("");
+    try {
+      const r = await api.post<{ done: number; skipped: number }>("/api/admin/works/bulk-review", {
+        workIds: [...picked],
+        result,
+        reason,
+        nameExposureChecked: checked,
+      });
+      setMsg(`${r.done}개 ${result === "approved" ? "승인" : "반려"}했습니다.${r.skipped ? ` (이미 처리된 ${r.skipped}개는 건너뜀)` : ""}`);
+      setPicked(new Set());
+      setChecked(false);
+      setReason("");
+      onDone();
+    } catch (e) {
+      setMsg(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={`bulk-bar ${picked.size ? "active" : ""}`}>
+      <label className="check">
+        <input type="checkbox" checked={allPicked} onChange={(e) => setPicked(new Set(e.target.checked ? works.map((w) => w.id) : []))} />
+        <span>
+          전체 선택 <span className="muted small">({picked.size}/{works.length})</span>
+        </span>
+      </label>
+      {picked.size > 0 && (
+        <>
+          <label className="check">
+            <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
+            <span>선택한 작품 모두 실명 노출 없음을 확인함</span>
+          </label>
+          <button className="btn btn-primary btn-sm" disabled={busy || !checked} onClick={() => run("approved")}>
+            {picked.size}개 승인
+          </button>
+          <input className="bulk-reason" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="반려 사유 (공통)" maxLength={1000} />
+          <button className="btn btn-danger btn-sm" disabled={busy || !reason.trim()} onClick={() => run("rejected")}>
+            {picked.size}개 반려
+          </button>
+        </>
+      )}
+      {msg && <span className="small">{msg}</span>}
     </div>
   );
 }

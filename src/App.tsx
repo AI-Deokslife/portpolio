@@ -22,6 +22,8 @@ import ExhibitPage from "./pages/ExhibitPage";
 import PrintPage from "./pages/PrintPage";
 import { AdminCollectionEditPage, AdminCollectionsPage } from "./pages/AdminCollectionsPage";
 import AssignmentsPage from "./pages/AssignmentsPage";
+import StatsPage from "./pages/StatsPage";
+import ExportPage from "./pages/ExportPage";
 
 function Header() {
   const { me, logout } = useAuth();
@@ -94,6 +96,8 @@ function AdminTabs() {
       {(me?.role === "admin" || multiClass) && <NavLink to="/admin/classes">반</NavLink>}
       <NavLink to="/admin/assignments">과제</NavLink>
       <NavLink to="/admin/collections">전시 컬렉션</NavLink>
+      <NavLink to="/admin/stats">통계</NavLink>
+      <NavLink to="/admin/export">백업·내보내기</NavLink>
       {me?.role === "admin" && <NavLink to="/admin/teachers">교사·설정</NavLink>}
     </nav>
   );
@@ -152,6 +156,8 @@ export default function App() {
           <Route path="/admin/classes" element={<Guard role="staff"><ClassesPage /></Guard>} />
           <Route path="/admin/students/:sid/works/new" element={<Guard role="staff"><WorkEditPage staff key="staff-new" /></Guard>} />
           <Route path="/admin/works/:id/edit" element={<Guard role="staff"><WorkEditPage staff key="staff-edit" /></Guard>} />
+          <Route path="/admin/stats" element={<Guard role="staff"><StatsPage /></Guard>} />
+          <Route path="/admin/export" element={<Guard role="staff"><ExportPage /></Guard>} />
           <Route path="/admin/assignments" element={<Guard role="staff"><AssignmentsPage /></Guard>} />
           <Route path="/admin/collections" element={<Guard role="staff"><AdminCollectionsPage /></Guard>} />
           <Route path="/admin/collections/:id" element={<Guard role="staff"><AdminCollectionEditPage /></Guard>} />

@@ -10,6 +10,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+import io
+import zipfile
 from http.cookiejar import CookieJar
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8787"
@@ -441,6 +443,71 @@ s2, b2 = anon.json("GET", f"/api/works/{tw}")
 check("교사 수정은 재승인 없이 유지", s == 200 and b2["work"]["status"] == "approved" and b2["work"]["title"] == "제목 수정", b2)
 s, b = teacher.json("GET", "/api/admin/lookup/2023-01")
 check("교사용 학생코드 확인은 실명·상태", s == 200 and "남궁민수" in b["name"] and "졸업" in b["name"], b)
+
+print("[4단계: 일괄 승인]")
+bulk = []
+for i in range(3):
+    s, b = co.json("POST", "/api/me/works", {"title": f"일괄 {i}", "description": "d", "aiTools": ["Claude"], "aiProcess": "p", "techTags": ["HTML/CSS"]})
+    co.upload(b["id"], "cover", "c.png", PNG)
+    co.json("POST", f"/api/me/works/{b['id']}/submit")
+    bulk.append(b["id"])
+s, b = teacher.json("POST", "/api/admin/works/bulk-review", {"workIds": bulk[:2], "result": "approved"})
+check("일괄 승인은 실명 확인 필수", s == 400, b)
+s, b = teacher.json("POST", "/api/admin/works/bulk-review", {"workIds": bulk[:2] + [tw], "result": "approved", "nameExposureChecked": True})
+check("일괄 승인 (공개 작품은 건너뜀)", s == 200 and b["done"] == 2 and b["skipped"] == 1, b)
+s, b = teacher.json("POST", "/api/admin/works/bulk-review", {"workIds": [bulk[2]], "result": "rejected"})
+check("일괄 반려는 사유 필수", s == 400, b)
+s, b = teacher.json("POST", "/api/admin/works/bulk-review", {"workIds": [bulk[2]], "result": "rejected", "reason": "이미지 확인"})
+check("일괄 반려", s == 200 and b["done"] == 1, b)
+s, b = co.json("POST", "/api/admin/works/bulk-review", {"workIds": [bulk[2]], "result": "approved", "nameExposureChecked": True})
+check("학생은 일괄 승인 불가", s == 403, b)
+
+print("[4단계: 내려받기 / 백업]")
+def get_zip(client, path):
+    st, body, headers = client.req("GET", path)
+    if st != 200:
+        return st, None, headers
+    return st, zipfile.ZipFile(io.BytesIO(body)), headers
+s, z, h = get_zip(teacher, f"/api/admin/export/students/{gid}")
+names = z.namelist() if z else []
+check("학생 작품 zip", s == 200 and z.testzip() is None and any(n.endswith("작품정보.txt") for n in names) and any("대표이미지_" in n for n in names), names)
+info = z.read([n for n in names if n.endswith("작품정보.txt")][0]).decode("utf-8-sig") if z else ""
+check("작품정보에 실명·학년도", "남궁민수" in info and "2024학년도 2학년" in info, info[:200])
+check("zip 파일 이름 (한글)", "filename*=UTF-8''" in h.get("content-disposition", ""), h.get("content-disposition"))
+png_name = [n for n in names if "대표이미지_" in n][0]
+check("zip 안 파일 원본과 동일", z.read(png_name) == PNG)
+s, z, h = get_zip(teacher, "/api/admin/export/cohorts/2026")
+check("기수 zip (학생별 폴더)", s == 200 and z.testzip() is None and any(n.startswith("2026-03_박서연/") for n in z.namelist()), z.namelist()[:5] if z else s)
+s, z, h = get_zip(anon, "/api/admin/export/cohorts/2026")
+check("방문자는 기수 zip 불가", s in (401, 403))
+s, z, h = get_zip(grad, "/api/me/export")
+check("졸업생 내 작품 zip", s == 200 and z.testzip() is None and len([n for n in z.namelist() if n.endswith("작품정보.txt")]) >= 1, s)
+s, z, h = get_zip(co, f"/api/admin/export/students/{gid}")
+check("학생은 다른 학생 zip 불가", s == 403)
+st, body, h = teacher.req("GET", "/api/admin/export/works.csv")
+csv_text = body.decode("utf-8-sig")
+check("작품 목록 CSV", st == 200 and csv_text.startswith("번호,제목") and "남궁민수" in csv_text, csv_text[:100])
+s, z, h = get_zip(teacher, "/api/admin/backup")
+check("백업은 최고 관리자만", s == 403)
+s, b = admin.json("GET", "/api/admin/backup/info")
+check("백업 크기 미리 보기", s == 200 and b["files"] > 0, b)
+s, z, h = get_zip(admin, "/api/admin/backup")
+names = z.namelist() if z else []
+users = json.loads(z.read("data/users.json")) if z else []
+check("전체 백업 zip", s == 200 and z.testzip() is None and "data/works.json" in names and any(n.startswith("files/works/") for n in names), names[:8])
+check("백업에 비밀번호 해시 없음", users and all("password_hash" not in u for u in users), users[:1])
+s, z, h = get_zip(admin, "/api/admin/backup?files=0")
+check("DB만 백업", s == 200 and not any(n.startswith("files/") for n in z.namelist()))
+
+print("[4단계: 통계]")
+s, b = teacher.json("GET", "/api/admin/stats")
+check("통계", s == 200 and b["totals"]["approved"] >= 2 and len(b["byGrade"]) == 3 and len(b["timeline"]) == 12, {k: b.get(k) for k in ("totals", "byGrade")})
+check("AI 도구 순위", any(t["label"] == "Claude" for t in b["aiTools"]), b["aiTools"])
+check("참여율·과제", b["participation"]["enrolled"] >= 1 and isinstance(b["assignments"], list), b["participation"])
+s, b = teacher.json("GET", "/api/admin/stats?year=all")
+check("전체 기간 통계", s == 200 and b["year"] == "all" and any(t["label"] == "2024" for t in b["timeline"]), b["timeline"])
+s, b = co.json("GET", "/api/admin/stats")
+check("학생은 통계 불가", s == 403)
 
 print()
 print("실패 0건 🎉" if failures == 0 else f"실패 {failures}건")

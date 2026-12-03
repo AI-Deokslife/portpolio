@@ -74,7 +74,8 @@ export function checkFile(
 }
 
 /** Content-Disposition 헤더 (한글 파일명 지원) */
-export function contentDisposition(type: "inline" | "attachment", filename: string): string {
-  const fallback = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
+/** asciiName: 한글 이름(filename*)을 못 읽는 프로그램용 영문 이름 */
+export function contentDisposition(type: "inline" | "attachment", filename: string, asciiName?: string): string {
+  const fallback = (asciiName ?? filename).replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
   return `${type}; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }

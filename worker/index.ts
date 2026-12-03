@@ -10,6 +10,8 @@ import { archiveRoutes } from "./routes/archive";
 import { collectionRoutes } from "./routes/collections";
 import { assignmentRoutes } from "./routes/assignments";
 import { staffWorkRoutes } from "./routes/staffWorks";
+import { exportRoutes } from "./routes/exports";
+import { statsRoutes } from "./routes/stats";
 
 const app = new Hono<AppEnv>();
 
@@ -23,6 +25,8 @@ api.use("*", sessionMiddleware);
 api.route("/auth", authRoutes);
 api.route("/", collectionRoutes);
 api.route("/", assignmentRoutes);
+api.route("/", exportRoutes);
+api.route("/", statsRoutes);
 api.route("/me", meRoutes);
 api.route("/admin", staffWorkRoutes);
 api.route("/admin", adminRoutes);

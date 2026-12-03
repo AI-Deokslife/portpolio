@@ -44,6 +44,11 @@ export default function MyWorksPage() {
           </p>
         </div>
         <div className="row">
+          {!!works?.length && (
+            <a href="/api/me/export" className="btn" title="작품정보와 첨부 파일 원본을 zip으로 받습니다">
+              전체 받기 (zip)
+            </a>
+          )}
           {me?.student && (
             <Link to={`/s/${me.student.code}`} className="btn">
               내 공개 페이지

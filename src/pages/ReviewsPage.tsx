@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api, errorMessage, formatDate, type WorkDetail } from "../api";
 import { Cover } from "../components";
+import { useAuth } from "../auth";
 import { youtubeId } from "../../shared/youtube";
 
 interface PendingWork {
@@ -13,9 +14,13 @@ interface PendingWork {
   author: string;
   code: string;
   coverId: string | null;
+  classLabel: string | null;
+  isMyClass: boolean;
+  coauthors: number;
 }
 
 export default function ReviewsPage() {
+  const { multiClass } = useAuth();
   const [works, setWorks] = useState<PendingWork[] | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [error, setError] = useState("");
@@ -49,9 +54,11 @@ export default function ReviewsPage() {
               <div className="list-body">
                 <div className="card-title">{w.title}</div>
                 <div className="muted small">
-                  {w.author} ({w.code}) · {w.grade}학년 · {formatDate(w.submittedAt)} 요청
+                  {w.author} ({w.code}){w.coauthors > 0 && ` 외 ${w.coauthors}명`} ·{" "}
+                  {multiClass && w.classLabel ? w.classLabel : `${w.grade}학년`} · {formatDate(w.submittedAt)} 요청
                 </div>
-                {w.isResubmission && <span className="tag tag-warn">링크·파일 변경 재승인</span>}
+                {w.isMyClass && <span className="tag tag-ai">담당 반</span>}
+                {w.isResubmission && <span className="tag tag-warn">변경 사항 재승인</span>}
               </div>
             </button>
           ))}
@@ -102,7 +109,7 @@ function ReviewPanel({ id, onDone }: { id: number; onDone: () => void }) {
     <div className="panel review-panel">
       <h2>{work.title}</h2>
       <p className="muted small">
-        {work.authors.map((a) => `${a.name} (${a.code})`).join(", ")} · <Link to={`/works/${id}`} target="_blank">상세 화면 새 창으로 열기</Link>
+        {work.authors.map((a) => `${a.name} (${a.code})${a.isOwner ? "" : " [공동]"}`).join(", ")} · <Link to={`/works/${id}`} target="_blank">상세 화면 새 창으로 열기</Link>
       </p>
       <dl className="dl">
         <dt>작품 설명</dt>

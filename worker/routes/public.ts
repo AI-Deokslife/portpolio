@@ -22,7 +22,10 @@ publicRoutes.get("/works", async (c) => {
   const where = ["w.status = 'approved'"];
   const params: unknown[] = [];
   if (cohort) {
-    where.push("s.admission_year = ?");
+    // 공동 제작자 기준으로도 포함
+    where.push(
+      "w.id IN (SELECT m.work_id FROM work_members m JOIN students s2 ON s2.user_id = m.student_id WHERE s2.admission_year = ?)",
+    );
     params.push(cohort);
   }
   if (grade) {
@@ -78,17 +81,6 @@ publicRoutes.get("/works", async (c) => {
       coverId: w.cover_id,
     })),
   });
-});
-
-/** 승인된 작품이 있는 기수 목록 */
-publicRoutes.get("/cohorts", async (c) => {
-  const { results } = await c.env.DB.prepare(
-    `SELECT s.admission_year AS cohort, COUNT(*) AS count
-       FROM works w JOIN students s ON s.user_id = w.owner_id
-      WHERE w.status = 'approved'
-      GROUP BY s.admission_year ORDER BY s.admission_year DESC`,
-  ).all<{ cohort: number; count: number }>();
-  return c.json({ cohorts: results, programYears: c.get("school").settings.programYears });
 });
 
 publicRoutes.get("/works/:id{[0-9]+}", async (c) => {

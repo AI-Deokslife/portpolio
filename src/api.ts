@@ -121,3 +121,6 @@ export function formatSize(bytes: number): string {
 }
 
 export const formatDate = (s: string | null) => (s ? s.slice(0, 10).replace(/-/g, ".") : "");
+
+export const standingLabel = (status: StudentStatus, grade: number) =>
+  status === "enrolled" ? `재학 ${grade}학년` : STATUS_LABEL[status];

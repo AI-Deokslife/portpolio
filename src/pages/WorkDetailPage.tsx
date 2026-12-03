@@ -55,7 +55,13 @@ export default function WorkDetailPage() {
         <div>
           <h1>{work.title}</h1>
           <p className="muted">
-            {work.authors.map((a) => a.name).join(", ")} · {work.schoolYear}학년도 {work.grade}학년 작품
+            {work.authors.map((a, i) => (
+              <span key={a.code}>
+                {i > 0 && ", "}
+                <Link to={`/s/${a.code}`}>{a.name}</Link>
+              </span>
+            ))}{" "}
+            · {work.schoolYear}학년도 {work.grade}학년 작품
             {work.approvedAt && ` · ${formatDate(work.approvedAt)} 공개`}
           </p>
         </div>

@@ -6,6 +6,7 @@ import { authRoutes } from "./routes/auth";
 import { publicRoutes } from "./routes/public";
 import { meRoutes } from "./routes/me";
 import { adminRoutes } from "./routes/admin";
+import { archiveRoutes } from "./routes/archive";
 
 const app = new Hono<AppEnv>();
 
@@ -20,6 +21,7 @@ api.route("/auth", authRoutes);
 api.route("/me", meRoutes);
 api.route("/admin", adminRoutes);
 api.route("/", publicRoutes);
+api.route("/", archiveRoutes);
 api.all("*", (c) => c.json({ error: "없는 주소입니다." }, 404));
 
 app.route("/api", api);

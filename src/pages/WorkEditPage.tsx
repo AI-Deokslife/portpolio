@@ -23,6 +23,7 @@ interface Form {
   demoUrl: string;
   githubUrl: string;
   youtubeUrl: string;
+  coauthors: { code: string; name: string }[];
 }
 
 const EMPTY: Form = {
@@ -34,6 +35,7 @@ const EMPTY: Form = {
   demoUrl: "",
   githubUrl: "",
   youtubeUrl: "",
+  coauthors: [],
 };
 
 export default function WorkEditPage() {
@@ -59,6 +61,7 @@ export default function WorkEditPage() {
         demoUrl: w.demoUrl ?? "",
         githubUrl: w.githubUrl ?? "",
         youtubeUrl: w.youtubeUrl ?? "",
+        coauthors: w.authors.filter((a) => !a.isOwner).map((a) => ({ code: a.code, name: a.name })),
       });
     } catch (e) {
       setError(errorMessage(e));
@@ -71,6 +74,10 @@ export default function WorkEditPage() {
   }, [id]);
 
   const set = <K extends keyof Form>(k: K, v: Form[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const payload = () => {
+    const { coauthors, ...rest } = form;
+    return { ...rest, coauthorCodes: coauthors.map((c) => c.code) };
+  };
   const notifyResubmit = (r: { resubmitted?: boolean }) => {
     if (r.resubmitted) setMessage("파일이나 링크가 바뀌어 다시 승인 대기 상태가 되었습니다. 승인 전까지 비공개입니다.");
   };
@@ -82,12 +89,12 @@ export default function WorkEditPage() {
     setMessage("");
     try {
       if (id) {
-        const r = await api.put<{ resubmitted: boolean }>(`/api/me/works/${id}`, form);
+        const r = await api.put<{ resubmitted: boolean }>(`/api/me/works/${id}`, payload());
         await load();
         setMessage("저장했습니다.");
         notifyResubmit(r);
       } else {
-        const r = await api.post<{ id: number }>("/api/me/works", form);
+        const r = await api.post<{ id: number }>("/api/me/works", payload());
         navigate(`/me/works/${r.id}/edit`, { replace: true });
       }
     } catch (err) {
@@ -101,7 +108,7 @@ export default function WorkEditPage() {
     setBusy(true);
     setError("");
     try {
-      await api.put(`/api/me/works/${id}`, form);
+      await api.put(`/api/me/works/${id}`, payload());
       await api.post(`/api/me/works/${id}/submit`);
       await load();
       setMessage("승인을 요청했습니다. 선생님이 확인하면 공개됩니다.");
@@ -190,6 +197,13 @@ export default function WorkEditPage() {
           유튜브 영상 링크 <span className="muted small">(누구나 볼 수 있음)</span>
           <input type="url" value={form.youtubeUrl} onChange={(e) => set("youtubeUrl", e.target.value)} placeholder="https://youtu.be/…" />
         </label>
+        <div className="field">
+          <span>
+            공동 제작자 <span className="muted small">(팀 프로젝트일 때 친구의 학생코드 입력, 예: 2026-03 · 최대 5명)</span>
+          </span>
+          <CoauthorInput value={form.coauthors} onChange={(v) => set("coauthors", v)} />
+          {status === "approved" && <span className="muted small">공동 제작자를 바꾸면 다시 승인을 받아야 합니다.</span>}
+        </div>
         <label>
           GitHub 저장소 링크 <span className="muted small">(본인과 선생님만 볼 수 있음)</span>
           <input type="url" value={form.githubUrl} onChange={(e) => set("githubUrl", e.target.value)} placeholder="https://github.com/…" />
@@ -262,6 +276,67 @@ export default function WorkEditPage() {
           </button>
         </div>
       )}
+    </div>
+  );
+}
+
+function CoauthorInput({
+  value,
+  onChange,
+}: {
+  value: { code: string; name: string }[];
+  onChange: (v: { code: string; name: string }[]) => void;
+}) {
+  const [code, setCode] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function add() {
+    const c = code.trim();
+    if (!c) return;
+    if (!/^\d{4}-\d{1,3}$/.test(c)) return setErr("학생코드는 2026-03 처럼 입력하세요.");
+    if (value.length >= 5) return setErr("공동 제작자는 5명까지 넣을 수 있습니다.");
+    setBusy(true);
+    setErr("");
+    try {
+      const r = await api.get<{ code: string; name: string }>(`/api/me/lookup/${encodeURIComponent(c)}`);
+      if (!value.some((v) => v.code === r.code)) onChange([...value, r]);
+      setCode("");
+    } catch (e) {
+      setErr(errorMessage(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div>
+      <div className="tags">
+        {value.map((v) => (
+          <span key={v.code} className="tag tag-removable">
+            {v.name}
+            <button type="button" aria-label={`${v.code} 삭제`} onClick={() => onChange(value.filter((x) => x.code !== v.code))}>
+              ×
+            </button>
+          </span>
+        ))}
+      </div>
+      <div className="row">
+        <input
+          style={{ maxWidth: 160 }}
+          value={code}
+          onChange={(e) => setCode(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              add();
+            }
+          }}
+          placeholder="2026-03"
+        />
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={add}>
+          확인 후 추가
+        </button>
+      </div>
+      {err && <p className="error small">{err}</p>}
     </div>
   );
 }

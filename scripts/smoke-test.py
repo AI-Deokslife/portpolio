@@ -236,6 +236,102 @@ for _ in range(10):
 s, b = other.json("POST", "/api/auth/login", {"login_id": "s2026002", "password": "student5678"})
 check("10회 실패 후 잠금", s == 429, b)
 
+print("[2단계: 공동 제작자]")
+co = Client()
+s, b = teacher.json("POST", "/api/admin/students", {"loginId": "s2026003", "name": "박서연", "admissionYear": 2026, "studentNo": 3})
+co_pw = b["created"][0]["tempPassword"]
+co.json("POST", "/api/auth/login", {"login_id": "s2026003", "password": co_pw})
+co.json("POST", "/api/auth/change-password", {"current": co_pw, "next": "seoyeon1234"})
+s, b = co.json("GET", "/api/me/lookup/2026-01")
+check("학생코드 확인은 마스킹 이름만", s == 200 and b["name"] == "김○○ (2026-01)", b)
+s, b = co.json("GET", "/api/me/lookup/2023-01")
+check("졸업생은 공동 제작자 불가", s == 400, b)
+s, b = co.json("GET", "/api/me/lookup/2026-03")
+check("본인 코드 거부", s == 400, b)
+s, b = co.json("POST", "/api/me/works", {"title": "팀 프로젝트", "description": "d", "aiTools": ["Claude"], "aiProcess": "p",
+                                          "techTags": ["React"], "coauthorCodes": ["2026-09"]})
+check("없는 학생코드 거부", s == 400, b)
+s, b = co.json("POST", "/api/me/works", {"title": "팀 프로젝트", "description": "d", "aiTools": ["Claude"], "aiProcess": "p",
+                                          "techTags": ["React"], "coauthorCodes": ["2026-02"]})
+check("공동 제작자와 작품 생성", s == 200, b)
+team = b["id"]
+co.upload(team, "cover", "c.png", PNG)
+s, b = co.upload(team, "source", "team.zip", ZIP)
+team_src = b["id"]
+co.json("POST", f"/api/me/works/{team}/submit")
+s, b = teacher.json("GET", "/api/admin/reviews")
+tw = [w for w in b["works"] if w["id"] == team][0]
+check("승인 목록에 공동 제작자 수·반 표시", tw["coauthors"] == 1 and tw["classLabel"] == "1학년 1반", tw)
+s, b = teacher.json("GET", f"/api/works/{team}")
+check("교사에게 공동 제작자 실명", [a["name"] for a in b["work"]["authors"]] == ["박서연", "이준"], b["work"]["authors"])
+teacher.json("POST", f"/api/admin/works/{team}/review", {"result": "approved", "nameExposureChecked": True})
+s, b = other.json("POST", "/api/auth/login", {"login_id": "s2026002", "password": "student5678"})
+other2 = Client()
+teacher_reset = teacher.json("POST", f"/api/admin/users/{by['s2026002']['id']}/reset-password")[1]["tempPassword"]
+other2.json("POST", "/api/auth/login", {"login_id": "s2026002", "password": teacher_reset})
+other2.json("POST", "/api/auth/change-password", {"current": teacher_reset, "next": "junjun1234"})
+s, b = other2.json("GET", "/api/me/works")
+check("공동 제작자의 내 작품에 표시", any(w["id"] == team and not w["isOwner"] for w in b["works"]), b)
+s, _, _ = other2.req("GET", f"/api/files/{team_src}/download")
+check("공동 제작자 원본 다운로드 가능", s == 200)
+s, b = other2.json("PUT", f"/api/me/works/{team}", {"title": "x"})
+check("공동 제작자는 수정 불가", s == 404, b)
+s, b = co.json("PUT", f"/api/me/works/{team}", {"title": "팀 프로젝트", "description": "d", "aiTools": ["Claude"], "aiProcess": "p",
+                                                 "techTags": ["React"], "coauthorCodes": ["2026-02"]})
+check("공동 제작자 그대로면 공개 유지", b.get("resubmitted") is False, b)
+s, b = co.json("PUT", f"/api/me/works/{team}", {"title": "팀 프로젝트", "description": "d", "aiTools": ["Claude"], "aiProcess": "p",
+                                                 "techTags": ["React"], "coauthorCodes": []})
+check("공동 제작자 변경은 재승인", b.get("resubmitted") is True, b)
+teacher.json("POST", f"/api/admin/works/{team}/review", {"result": "approved", "nameExposureChecked": True})
+co.json("PUT", f"/api/me/works/{team}", {"title": "팀 프로젝트", "description": "d", "aiTools": ["Claude"], "aiProcess": "p",
+                                         "techTags": ["React"], "coauthorCodes": ["2026-02"]})
+teacher.json("POST", f"/api/admin/works/{team}/review", {"result": "approved", "nameExposureChecked": True})
+
+print("[2단계: 기수관 / 학생 페이지]")
+s, b = anon.json("GET", "/api/cohorts")
+c26 = [c for c in b["cohorts"] if c["cohort"] == 2026]
+check("기수 목록 + 재학 학년", c26 and c26[0]["status"] == "enrolled" and c26[0]["grade"] == 1, b)
+s, b = anon.json("GET", "/api/cohorts/2026")
+txt = json.dumps(b, ensure_ascii=False)
+check("기수 페이지 학생 마스킹", s == 200 and "박서연" not in txt and "이준" not in txt and any(x["name"] == "박○○ (2026-03)" for x in b["students"]), txt[:300])
+s, b = anon.json("GET", "/api/cohorts/2023")
+check("공개 작품 없는 기수는 404", s == 404, b)
+s, b = anon.json("GET", "/api/students/2026-02")
+check("공동 제작 작품이 학생 페이지에 표시", s == 200 and any(w["id"] == team for w in b["works"]) and b["name"] == "이○ (2026-02)", b)
+check("학생 페이지 기술 통계", b["stats"]["techTags"][0]["name"] == "React", b["stats"])
+s, b = anon.json("GET", "/api/students/2023-01")
+check("공개 작품 없는 학생은 404 (명단 보호)", s == 404, b)
+s, b = grad.json("GET", "/api/students/2023-01")
+check("본인은 작품 없어도 자기 페이지 보기", s == 200 and b["isSelf"] and b["name"] == "남궁민수", b)
+s, b = anon.json("GET", "/api/works?cohort=2026")
+check("갤러리 기수 필터", s == 200 and len(b["works"]) >= 1, b)
+
+print("[2단계: 반 관리]")
+s, b = teacher.json("GET", "/api/admin/classes")
+g1 = [c for c in b["classes"] if c["grade"] == 1]
+check("학년별 1반 자동 생성·배정", len(b["classes"]) == 3 and len(g1) == 1 and len(g1[0]["members"]) >= 3, b)
+s, b = teacher.json("POST", "/api/admin/classes", {"grade": 1})
+check("일반 교사는 반 추가 불가", s == 403, b)
+s, b = admin.json("POST", "/api/admin/classes", {"grade": 1})
+check("관리자 반 추가", s == 200, b)
+s, b = admin.json("GET", "/api/auth/me")
+check("여러 반 운영 표시", b["multiClass"] is True, b)
+s, b = teacher.json("GET", "/api/admin/classes")
+c1, c2 = [c for c in b["classes"] if c["grade"] == 1]
+mover = c1["members"][0]["id"]
+s, b = teacher.json("POST", f"/api/admin/classes/{c2['id']}/members", {"studentIds": [mover]})
+check("학생 반 이동", s == 200, b)
+s, b = teacher.json("PUT", f"/api/admin/classes/{c2['id']}/teachers", {"teacherIds": [2]})
+check("담당 교사 지정", s == 200, b)
+s, b = teacher.json("GET", "/api/admin/classes")
+c1, c2 = [c for c in b["classes"] if c["grade"] == 1]
+check("이동 결과 반영 (중복 소속 없음)", mover in [m["id"] for m in c2["members"]] and mover not in [m["id"] for m in c1["members"]] and c2["teacherIds"] == [2], b)
+s, b = admin.json("DELETE", f"/api/admin/classes/{c2['id']}")
+check("학생 있는 반 삭제 불가", s == 400, b)
+s, b = teacher.json("GET", "/api/admin/students")
+x = [st for st in b["students"] if st["id"] == mover][0]
+check("학생 목록에 반 표시", x["classLabel"] == "1학년 2반", x)
+
 print()
 print("실패 0건 🎉" if failures == 0 else f"실패 {failures}건")
 sys.exit(1 if failures else 0)

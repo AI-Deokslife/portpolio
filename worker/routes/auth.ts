@@ -1,6 +1,8 @@
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../env";
+import { isStaff } from "../env";
+import { isMultiClass } from "../classes";
 import { createSession, destroySession, requireUser } from "../auth";
 import { hashPassword, validateNewPassword, verifyPassword } from "../lib/password";
 import { body, str } from "../lib/validate";
@@ -57,10 +59,11 @@ authRoutes.post("/logout", async (c) => {
   return c.json({ ok: true });
 });
 
-authRoutes.get("/me", (c) => {
+authRoutes.get("/me", async (c) => {
   const user = c.get("user");
   const { schoolYear } = c.get("school");
-  return c.json({ user, schoolYear });
+  const multiClass = isStaff(user) ? await isMultiClass(c.env.DB, schoolYear) : false;
+  return c.json({ user, schoolYear, multiClass });
 });
 
 authRoutes.post("/change-password", async (c) => {

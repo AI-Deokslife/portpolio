@@ -43,11 +43,18 @@ export default function MyWorksPage() {
             공개된 작품 {approved}개 · 전체 {works?.length ?? 0}개
           </p>
         </div>
-        {canWrite && (
-          <Link to="/me/works/new" className="btn btn-primary">
-            + 새 작품 등록
-          </Link>
-        )}
+        <div className="row">
+          {me?.student && (
+            <Link to={`/s/${me.student.code}`} className="btn">
+              내 공개 페이지
+            </Link>
+          )}
+          {canWrite && (
+            <Link to="/me/works/new" className="btn btn-primary">
+              + 새 작품 등록
+            </Link>
+          )}
+        </div>
       </div>
 
       {me?.student && !canWrite && (

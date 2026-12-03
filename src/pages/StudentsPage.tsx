@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { api, errorMessage, STATUS_LABEL, type StudentStatus } from "../api";
+import { useAuth } from "../auth";
 import { TempPasswordNotice } from "../components";
 
 interface Student {
@@ -17,11 +19,15 @@ interface Student {
   mustChangePassword: boolean;
   approvedCount: number;
   pendingCount: number;
+  classId: number | null;
+  classLabel: string | null;
 }
 
 type Temp = { label: string; password: string }[];
 
 export default function StudentsPage() {
+  const { multiClass } = useAuth();
+  const [classFilter, setClassFilter] = useState("");
   const [data, setData] = useState<{ schoolYear: number; cohorts: number[]; students: Student[] } | null>(null);
   const [cohort, setCohort] = useState("");
   const [q, setQ] = useState("");
@@ -41,8 +47,13 @@ export default function StudentsPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cohort]);
 
+  const classOptions = [...new Map((data?.students ?? []).filter((s) => s.classId).map((s) => [s.classId!, s.classLabel!])).entries()].sort(
+    (a, b) => a[1].localeCompare(b[1], "ko"),
+  );
   const students = (data?.students ?? []).filter(
-    (s) => !q || s.name.includes(q) || s.loginId.includes(q) || s.code.includes(q),
+    (s) =>
+      (!q || s.name.includes(q) || s.loginId.includes(q) || s.code.includes(q)) &&
+      (!classFilter || String(s.classId) === classFilter),
   );
 
   async function resetPassword(s: Student) {
@@ -109,6 +120,16 @@ export default function StudentsPage() {
                 </option>
               ))}
             </select>
+            {multiClass && (
+              <select value={classFilter} onChange={(e) => setClassFilter(e.target.value)} aria-label="반">
+                <option value="">전체 반</option>
+                {classOptions.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            )}
             <input type="search" placeholder="이름, 아이디, 학생코드 검색" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <div className="table-wrap">
@@ -119,6 +140,7 @@ export default function StudentsPage() {
                   <th>이름</th>
                   <th>아이디</th>
                   <th>상태</th>
+                  {multiClass && <th>반</th>}
                   <th>공개/대기</th>
                   <th></th>
                 </tr>
@@ -126,7 +148,9 @@ export default function StudentsPage() {
               <tbody>
                 {students.map((s) => (
                   <tr key={s.id} className={s.isActive ? "" : "inactive"}>
-                    <td>{s.code}</td>
+                    <td>
+                      <Link to={`/s/${s.code}`}>{s.code}</Link>
+                    </td>
                     <td>{s.name}</td>
                     <td>
                       {s.loginId}
@@ -139,6 +163,7 @@ export default function StudentsPage() {
                       {s.baseAdmissionYear !== s.admissionYear && <span className="muted small"> (기준 {s.baseAdmissionYear})</span>}
                       {!s.isActive && <span className="tag small">중지</span>}
                     </td>
+                    {multiClass && <td>{s.classLabel ?? "-"}</td>}
                     <td>
                       {s.approvedCount} / {s.pendingCount}
                     </td>
@@ -154,7 +179,7 @@ export default function StudentsPage() {
                 ))}
                 {students.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="center muted">
+                    <td colSpan={multiClass ? 7 : 6} className="center muted">
                       학생이 없습니다. "일괄 등록"으로 추가하세요.
                     </td>
                   </tr>

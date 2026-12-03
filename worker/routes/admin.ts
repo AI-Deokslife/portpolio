@@ -9,6 +9,7 @@ import { studentCode } from "../lib/mask";
 import { studentStanding, type StatusOverride } from "../lib/school";
 import { getWork } from "../works";
 import { deleteWork } from "./me";
+import { classLabel, ensureClasses } from "../classes";
 
 export const adminRoutes = new Hono<AppEnv>();
 
@@ -18,18 +19,21 @@ const OVERRIDES: StatusOverride[] = ["auto", "enrolled", "on_leave", "graduated"
 /* ---------- 작품 승인 ---------- */
 
 adminRoutes.get("/reviews", async (c) => {
-  requireStaff(c);
+  const teacher = requireStaff(c);
   const status = c.req.query("status") === "rejected" ? "rejected" : "pending";
   const { results } = await c.env.DB.prepare(
     `SELECT w.id, w.title, w.status, w.submitted_at, w.approved_at, w.grade_at_creation,
-            s.real_name, s.admission_year, s.student_no,
+            s.real_name, s.admission_year, s.student_no, c.grade AS class_grade, c.class_no,
+            (w.class_id_at_creation IN (SELECT class_id FROM class_teachers WHERE teacher_id = ?)) AS mine,
+            (SELECT COUNT(*) - 1 FROM work_members m WHERE m.work_id = w.id) AS coauthors,
             (SELECT f.id FROM work_files f WHERE f.work_id = w.id AND f.kind = 'cover' LIMIT 1) AS cover_id
        FROM works w JOIN students s ON s.user_id = w.owner_id
+       LEFT JOIN classes c ON c.id = w.class_id_at_creation
       WHERE w.status = ?
-      ORDER BY w.submitted_at ASC
+      ORDER BY mine DESC, w.submitted_at ASC
       LIMIT 200`,
   )
-    .bind(status)
+    .bind(teacher.id, status)
     .all<{
       id: number;
       title: string;
@@ -40,10 +44,17 @@ adminRoutes.get("/reviews", async (c) => {
       real_name: string;
       admission_year: number;
       student_no: number;
+      class_grade: number | null;
+      class_no: number | null;
+      mine: number;
+      coauthors: number;
       cover_id: string | null;
     }>();
   return c.json({
     works: results.map((w) => ({
+      classLabel: w.class_grade ? classLabel(w.class_grade, w.class_no!) : null,
+      isMyClass: !!w.mine,
+      coauthors: w.coauthors,
       id: w.id,
       title: w.title,
       status: w.status,
@@ -113,10 +124,15 @@ adminRoutes.delete("/works/:id{[0-9]+}", async (c) => {
 adminRoutes.get("/students", async (c) => {
   requireStaff(c);
   const { settings, schoolYear } = c.get("school");
+  await ensureClasses(c.env.DB, schoolYear, settings);
   const cohort = Number(c.req.query("cohort")) || null;
   const { results } = await c.env.DB.prepare(
     `SELECT u.id, u.login_id, u.is_active, u.must_change_password,
             s.real_name, s.student_no, s.admission_year, s.base_admission_year, s.status_override,
+            (SELECT c.id FROM class_members cm JOIN classes c ON c.id = cm.class_id
+              WHERE cm.student_id = u.id AND c.school_year = ${Number(schoolYear)}) AS class_id,
+            (SELECT c.class_no FROM class_members cm JOIN classes c ON c.id = cm.class_id
+              WHERE cm.student_id = u.id AND c.school_year = ${Number(schoolYear)}) AS class_no,
             (SELECT COUNT(*) FROM work_members m JOIN works w ON w.id = m.work_id
               WHERE m.student_id = u.id AND w.status = 'approved') AS approved_count,
             (SELECT COUNT(*) FROM work_members m JOIN works w ON w.id = m.work_id
@@ -138,6 +154,8 @@ adminRoutes.get("/students", async (c) => {
       status_override: StatusOverride;
       approved_count: number;
       pending_count: number;
+      class_id: number | null;
+      class_no: number | null;
     }>();
   const { results: cohorts } = await c.env.DB.prepare(
     "SELECT DISTINCT admission_year AS cohort FROM students ORDER BY admission_year DESC",
@@ -162,6 +180,8 @@ adminRoutes.get("/students", async (c) => {
         mustChangePassword: !!s.must_change_password,
         approvedCount: s.approved_count,
         pendingCount: s.pending_count,
+        classId: s.class_id,
+        classLabel: s.class_no && standing.status === "enrolled" ? classLabel(standing.grade, s.class_no) : null,
       };
     }),
   });
@@ -407,6 +427,182 @@ adminRoutes.put("/settings", async (c) => {
   await c.env.DB.batch([
     c.env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'program_years'").bind(String(programYears)),
     c.env.DB.prepare("UPDATE settings SET value = ? WHERE key = 'school_year_start_month'").bind(String(startMonth)),
+  ]);
+  return c.json({ ok: true });
+});
+
+/* ---------- 반 관리 ---------- */
+
+adminRoutes.get("/classes", async (c) => {
+  requireStaff(c);
+  const { settings, schoolYear } = c.get("school");
+  await ensureClasses(c.env.DB, schoolYear, settings);
+  const year = Number(c.req.query("year")) || schoolYear;
+  const db = c.env.DB;
+
+  const [{ results: classes }, { results: members }, { results: classTeachers }, { results: teachers }, { results: years }] =
+    await Promise.all([
+      db.prepare("SELECT id, grade, class_no FROM classes WHERE school_year = ? ORDER BY grade, class_no").bind(year).all<{
+        id: number;
+        grade: number;
+        class_no: number;
+      }>(),
+      db
+        .prepare(
+          `SELECT cm.class_id, cm.student_id, s.real_name, s.admission_year, s.student_no
+             FROM class_members cm JOIN classes c ON c.id = cm.class_id JOIN students s ON s.user_id = cm.student_id
+            WHERE c.school_year = ? ORDER BY s.admission_year, s.student_no`,
+        )
+        .bind(year)
+        .all<{ class_id: number; student_id: number; real_name: string; admission_year: number; student_no: number }>(),
+      db
+        .prepare(
+          `SELECT ct.class_id, ct.teacher_id FROM class_teachers ct JOIN classes c ON c.id = ct.class_id
+            WHERE c.school_year = ?`,
+        )
+        .bind(year)
+        .all<{ class_id: number; teacher_id: number }>(),
+      db
+        .prepare("SELECT u.id, t.name FROM users u JOIN teachers t ON t.user_id = u.id WHERE u.is_active = 1 ORDER BY t.name")
+        .all<{ id: number; name: string }>(),
+      db.prepare("SELECT DISTINCT school_year FROM classes ORDER BY school_year DESC").all<{ school_year: number }>(),
+    ]);
+
+  // 이번 학년도라면 아직 반이 없는 재학생 목록 (반이 여러 개인 학년)
+  let unassigned: { id: number; name: string; code: string; grade: number }[] = [];
+  if (year === schoolYear) {
+    const { results } = await db
+      .prepare(
+        `SELECT s.user_id, s.real_name, s.admission_year, s.student_no, s.base_admission_year, s.status_override
+           FROM students s JOIN users u ON u.id = s.user_id
+          WHERE u.is_active = 1 AND NOT EXISTS (
+            SELECT 1 FROM class_members cm JOIN classes c ON c.id = cm.class_id
+             WHERE cm.student_id = s.user_id AND c.school_year = ?)
+          ORDER BY s.admission_year, s.student_no`,
+      )
+      .bind(year)
+      .all<{
+        user_id: number;
+        real_name: string;
+        admission_year: number;
+        student_no: number;
+        base_admission_year: number;
+        status_override: StatusOverride;
+      }>();
+    unassigned = results
+      .map((s) => ({ s, st: studentStanding(s.base_admission_year, s.status_override, year, settings) }))
+      .filter(({ st }) => st.status === "enrolled")
+      .map(({ s, st }) => ({
+        id: s.user_id,
+        name: s.real_name,
+        code: studentCode(s.admission_year, s.student_no),
+        grade: st.grade,
+      }));
+  }
+
+  return c.json({
+    schoolYear,
+    year,
+    years: [...new Set([schoolYear, ...years.map((y) => y.school_year)])].sort((a, b) => b - a),
+    programYears: settings.programYears,
+    teachers,
+    unassigned,
+    classes: classes.map((cl) => ({
+      id: cl.id,
+      grade: cl.grade,
+      classNo: cl.class_no,
+      label: classLabel(cl.grade, cl.class_no),
+      teacherIds: classTeachers.filter((t) => t.class_id === cl.id).map((t) => t.teacher_id),
+      members: members
+        .filter((m) => m.class_id === cl.id)
+        .map((m) => ({ id: m.student_id, name: m.real_name, code: studentCode(m.admission_year, m.student_no) })),
+    })),
+  });
+});
+
+/** 반 추가 (최고 관리자): 그 학년의 다음 번호로 */
+adminRoutes.post("/classes", async (c) => {
+  requireAdmin(c);
+  const { settings, schoolYear } = c.get("school");
+  const b = await body(c);
+  const year = int(b.year ?? schoolYear, "학년도", 2000, 2100);
+  const grade = int(b.grade, "학년", 1, settings.programYears);
+  await c.env.DB.prepare(
+    `INSERT INTO classes (school_year, grade, class_no)
+     VALUES (?, ?, (SELECT COALESCE(MAX(class_no), 0) + 1 FROM classes WHERE school_year = ? AND grade = ?))`,
+  )
+    .bind(year, grade, year, grade)
+    .run();
+  return c.json({ ok: true });
+});
+
+/** 반 삭제 (최고 관리자): 배정된 학생과 작품 기록이 없을 때만 */
+adminRoutes.delete("/classes/:id{[0-9]+}", async (c) => {
+  requireAdmin(c);
+  const id = Number(c.req.param("id"));
+  const db = c.env.DB;
+  const cl = await db.prepare("SELECT school_year, grade FROM classes WHERE id = ?").bind(id).first<{ school_year: number; grade: number }>();
+  if (!cl) throw new HTTPException(404, { message: "반을 찾을 수 없습니다." });
+  const used = await db
+    .prepare(
+      "SELECT (SELECT COUNT(*) FROM class_members WHERE class_id = ?) + (SELECT COUNT(*) FROM works WHERE class_id_at_creation = ?) AS n",
+    )
+    .bind(id, id)
+    .first<{ n: number }>();
+  if (used && used.n > 0) throw new HTTPException(400, { message: "학생이 배정되어 있거나 작품 기록이 있는 반은 삭제할 수 없습니다." });
+  const siblings = await db
+    .prepare("SELECT COUNT(*) AS n FROM classes WHERE school_year = ? AND grade = ?")
+    .bind(cl.school_year, cl.grade)
+    .first<{ n: number }>();
+  if (!siblings || siblings.n <= 1) throw new HTTPException(400, { message: "학년마다 반이 최소 1개 있어야 합니다." });
+  await db.prepare("DELETE FROM classes WHERE id = ?").bind(id).run();
+  return c.json({ ok: true });
+});
+
+/** 학생을 반에 배정 (같은 학년도의 다른 반에서는 빠진다) */
+adminRoutes.post("/classes/:id{[0-9]+}/members", async (c) => {
+  requireStaff(c);
+  const id = Number(c.req.param("id"));
+  const db = c.env.DB;
+  const cl = await db.prepare("SELECT school_year FROM classes WHERE id = ?").bind(id).first<{ school_year: number }>();
+  if (!cl) throw new HTTPException(404, { message: "반을 찾을 수 없습니다." });
+  const b = await body(c);
+  if (!Array.isArray(b.studentIds) || b.studentIds.length === 0 || b.studentIds.length > 300) {
+    throw new HTTPException(400, { message: "배정할 학생을 선택해 주세요." });
+  }
+  const ids = b.studentIds.map((v) => int(v, "학생", 1, Number.MAX_SAFE_INTEGER));
+  const stmts: D1PreparedStatement[] = [];
+  for (const sid of ids) {
+    stmts.push(
+      db
+        .prepare(
+          "DELETE FROM class_members WHERE student_id = ? AND class_id IN (SELECT id FROM classes WHERE school_year = ?)",
+        )
+        .bind(sid, cl.school_year),
+      db
+        .prepare("INSERT INTO class_members (class_id, student_id) SELECT ?, user_id FROM students WHERE user_id = ?")
+        .bind(id, sid),
+    );
+  }
+  await db.batch(stmts);
+  return c.json({ ok: true });
+});
+
+/** 반 담당 교사 지정 */
+adminRoutes.put("/classes/:id{[0-9]+}/teachers", async (c) => {
+  requireStaff(c);
+  const id = Number(c.req.param("id"));
+  const db = c.env.DB;
+  const cl = await db.prepare("SELECT 1 FROM classes WHERE id = ?").bind(id).first();
+  if (!cl) throw new HTTPException(404, { message: "반을 찾을 수 없습니다." });
+  const b = await body(c);
+  if (!Array.isArray(b.teacherIds) || b.teacherIds.length > 20) throw new HTTPException(400, { message: "교사 목록이 올바르지 않습니다." });
+  const ids = b.teacherIds.map((v) => int(v, "교사", 1, Number.MAX_SAFE_INTEGER));
+  await db.batch([
+    db.prepare("DELETE FROM class_teachers WHERE class_id = ?").bind(id),
+    ...ids.map((tid) =>
+      db.prepare("INSERT INTO class_teachers (class_id, teacher_id) SELECT ?, user_id FROM teachers WHERE user_id = ?").bind(id, tid),
+    ),
   ]);
   return c.json({ ok: true });
 });

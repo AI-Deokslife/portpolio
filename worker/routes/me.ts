@@ -5,6 +5,10 @@ import { requireStudentWriter, requireUser } from "../auth";
 import { body, optStr, optUrl, str, strList } from "../lib/validate";
 import { checkFile, isFileKind, MAX_FILE_SIZE, MAX_PER_KIND } from "../lib/files";
 import { getOwnWork, markResubmitIfApproved, missingForSubmit, type FileRow } from "../works";
+import { currentClassId, ensureClasses } from "../classes";
+import { publicName, studentCode } from "../lib/mask";
+import { studentStanding, type StatusOverride } from "../lib/school";
+import type { SchoolContext } from "../env";
 
 export const meRoutes = new Hono<AppEnv>();
 
@@ -57,17 +61,74 @@ function readWorkFields(b: Record<string, unknown>) {
     demoUrl: optUrl(b.demoUrl, "실행 링크"),
     githubUrl: optUrl(b.githubUrl, "GitHub 링크"),
     youtubeUrl: optUrl(b.youtubeUrl, "영상 링크"),
+    coauthorCodes: strList(b.coauthorCodes, "공동 제작자", 5, 10),
   };
 }
+
+const CODE = /^(\d{4})-(\d{1,3})$/;
+
+interface CodeStudent {
+  user_id: number;
+  real_name: string;
+  admission_year: number;
+  student_no: number;
+  base_admission_year: number;
+  status_override: StatusOverride;
+  is_active: number;
+}
+
+async function findByCode(db: D1Database, code: string): Promise<CodeStudent | null> {
+  const m = code.match(CODE);
+  if (!m) return null;
+  return db
+    .prepare(
+      `SELECT s.user_id, s.real_name, s.admission_year, s.student_no, s.base_admission_year, s.status_override, u.is_active
+         FROM students s JOIN users u ON u.id = s.user_id
+        WHERE s.admission_year = ? AND s.student_no = ?`,
+    )
+    .bind(Number(m[1]), Number(m[2]))
+    .first<CodeStudent>();
+}
+
+/** 공동 제작자 학생코드 → 학생 ID. 재학 중인 다른 학생만 가능 */
+async function resolveCoauthors(db: D1Database, codes: string[], ownerId: number, school: SchoolContext): Promise<number[]> {
+  const ids: number[] = [];
+  for (const code of codes) {
+    const s = await findByCode(db, code);
+    if (!s || !s.is_active) throw new HTTPException(400, { message: `학생코드 ${code}에 해당하는 학생이 없습니다.` });
+    if (s.user_id === ownerId) throw new HTTPException(400, { message: "본인은 공동 제작자로 넣을 수 없습니다." });
+    const st = studentStanding(s.base_admission_year, s.status_override, school.schoolYear, school.settings);
+    if (st.status !== "enrolled") throw new HTTPException(400, { message: `${code} 학생은 재학 중이 아닙니다.` });
+    if (!ids.includes(s.user_id)) ids.push(s.user_id);
+  }
+  return ids;
+}
+
+/** 공동 제작자 입력 확인용: 학생코드로 마스킹된 이름만 알려 준다 */
+meRoutes.get("/lookup/:code", async (c) => {
+  const user = requireStudentWriter(c);
+  const code = c.req.param("code");
+  const s = await findByCode(c.env.DB, code);
+  if (!s || !s.is_active) throw new HTTPException(404, { message: "해당 학생코드가 없습니다." });
+  if (s.user_id === user.id) throw new HTTPException(400, { message: "본인 학생코드입니다." });
+  const school = c.get("school");
+  const st = studentStanding(s.base_admission_year, s.status_override, school.schoolYear, school.settings);
+  if (st.status !== "enrolled") throw new HTTPException(400, { message: "재학 중인 학생만 넣을 수 있습니다." });
+  return c.json({ code: studentCode(s.admission_year, s.student_no), name: publicName(s.real_name, s.admission_year, s.student_no) });
+});
 
 meRoutes.post("/works", async (c) => {
   const user = requireStudentWriter(c);
   const f = readWorkFields(await body(c));
-  const { schoolYear } = c.get("school");
+  const school = c.get("school");
+  const { schoolYear } = school;
+  const coauthors = await resolveCoauthors(c.env.DB, f.coauthorCodes, user.id, school);
+  await ensureClasses(c.env.DB, schoolYear, school.settings);
+  const classId = await currentClassId(c.env.DB, user.id, schoolYear);
   const created = await c.env.DB.prepare(
     `INSERT INTO works (owner_id, title, description, ai_tools, ai_process, tech_tags,
-                        demo_url, github_url, youtube_url, school_year_at_creation, grade_at_creation)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
+                        demo_url, github_url, youtube_url, school_year_at_creation, grade_at_creation, class_id_at_creation)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id`,
   )
     .bind(
       user.id,
@@ -81,20 +142,33 @@ meRoutes.post("/works", async (c) => {
       f.youtubeUrl,
       schoolYear,
       user.student!.grade,
+      classId,
     )
     .first<{ id: number }>();
-  await c.env.DB.prepare("INSERT INTO work_members (work_id, student_id) VALUES (?, ?)").bind(created!.id, user.id).run();
+  await c.env.DB.batch(
+    [user.id, ...coauthors].map((sid) =>
+      c.env.DB.prepare("INSERT INTO work_members (work_id, student_id) VALUES (?, ?)").bind(created!.id, sid),
+    ),
+  );
   return c.json({ id: created!.id });
 });
 
 /**
  * 수정: 글 내용은 바로 반영.
- * 이미 승인된 작품의 링크가 바뀌면 다시 승인 대기로 돌아간다.
+ * 이미 승인된 작품의 링크나 공동 제작자가 바뀌면 다시 승인 대기로 돌아간다.
  */
 meRoutes.put("/works/:id{[0-9]+}", async (c) => {
   const user = requireStudentWriter(c);
   const work = await getOwnWork(c.env.DB, user, Number(c.req.param("id")));
   const f = readWorkFields(await body(c));
+  const coauthors = await resolveCoauthors(c.env.DB, f.coauthorCodes, user.id, c.get("school"));
+  const { results: current } = await c.env.DB.prepare(
+    "SELECT student_id FROM work_members WHERE work_id = ? AND student_id != ?",
+  )
+    .bind(work.id, user.id)
+    .all<{ student_id: number }>();
+  const before = current.map((r) => r.student_id).sort();
+  const membersChanged = JSON.stringify(before) !== JSON.stringify([...coauthors].sort());
   await c.env.DB.prepare(
     `UPDATE works SET title = ?, description = ?, ai_tools = ?, ai_process = ?, tech_tags = ?,
                       demo_url = ?, github_url = ?, youtube_url = ?, updated_at = datetime('now')
@@ -112,9 +186,17 @@ meRoutes.put("/works/:id{[0-9]+}", async (c) => {
       work.id,
     )
     .run();
+  if (membersChanged) {
+    await c.env.DB.batch([
+      c.env.DB.prepare("DELETE FROM work_members WHERE work_id = ? AND student_id != ?").bind(work.id, user.id),
+      ...coauthors.map((sid) =>
+        c.env.DB.prepare("INSERT INTO work_members (work_id, student_id) VALUES (?, ?)").bind(work.id, sid),
+      ),
+    ]);
+  }
   const linksChanged =
     f.demoUrl !== work.demo_url || f.githubUrl !== work.github_url || f.youtubeUrl !== work.youtube_url;
-  const resubmitted = linksChanged ? await markResubmitIfApproved(c.env.DB, work) : false;
+  const resubmitted = linksChanged || membersChanged ? await markResubmitIfApproved(c.env.DB, work) : false;
   return c.json({ ok: true, resubmitted });
 });
 

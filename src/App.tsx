@@ -12,9 +12,13 @@ import WorkEditPage from "./pages/WorkEditPage";
 import ReviewsPage from "./pages/ReviewsPage";
 import StudentsPage from "./pages/StudentsPage";
 import TeachersPage from "./pages/TeachersPage";
+import CohortsPage from "./pages/CohortsPage";
+import CohortPage from "./pages/CohortPage";
+import StudentPage from "./pages/StudentPage";
+import ClassesPage from "./pages/ClassesPage";
 
 function Header() {
-  const { me, logout } = useAuth();
+  const { me, logout, multiClass } = useAuth();
   const navigate = useNavigate();
   const staff = isStaffRole(me);
   return (
@@ -27,9 +31,11 @@ function Header() {
           <NavLink to="/" end>
             갤러리
           </NavLink>
+          <NavLink to="/cohorts">기수관</NavLink>
           {me?.role === "student" && <NavLink to="/me/works">내 작품</NavLink>}
           {staff && <NavLink to="/admin/reviews">승인 대기</NavLink>}
           {staff && <NavLink to="/admin/students">학생 관리</NavLink>}
+          {(me?.role === "admin" || (staff && multiClass)) && <NavLink to="/admin/classes">반 관리</NavLink>}
           {me?.role === "admin" && <NavLink to="/admin/teachers">교사 관리</NavLink>}
         </nav>
         <div className="header-user">
@@ -88,6 +94,9 @@ export default function App() {
         <Routes>
           <Route path="/" element={<GalleryPage />} />
           <Route path="/works/:id" element={<WorkDetailPage />} />
+          <Route path="/cohorts" element={<CohortsPage />} />
+          <Route path="/cohorts/:year" element={<CohortPage />} />
+          <Route path="/s/:code" element={<StudentPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/setup" element={<SetupPage />} />
           <Route path="/change-password" element={<ChangePasswordPage />} />
@@ -96,6 +105,7 @@ export default function App() {
           <Route path="/me/works/:id/edit" element={<Guard role="student"><WorkEditPage /></Guard>} />
           <Route path="/admin/reviews" element={<Guard role="staff"><ReviewsPage /></Guard>} />
           <Route path="/admin/students" element={<Guard role="staff"><StudentsPage /></Guard>} />
+          <Route path="/admin/classes" element={<Guard role="staff"><ClassesPage /></Guard>} />
           <Route path="/admin/teachers" element={<Guard role="admin"><TeachersPage /></Guard>} />
           <Route path="*" element={<p className="center">없는 페이지입니다.</p>} />
         </Routes>

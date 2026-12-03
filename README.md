@@ -57,10 +57,10 @@ Node.js 20 이상이 설치된 컴퓨터에서:
 git clone <저장소 주소> && cd portpolio
 npm install
 npx wrangler login        # 브라우저가 열리면 Cloudflare 계정으로 허용
-npm run deploy            # = bash scripts/deploy.sh
+npm run deploy            # = node scripts/deploy.mjs
 ```
 
-`scripts/deploy.sh`가 하는 일: D1 데이터베이스·R2 버킷이 없으면 만들고(`wrangler.jsonc`의 database_id 자동 기입),
+`scripts/deploy.mjs`가 하는 일: D1 데이터베이스·R2 버킷이 없으면 만들고(`wrangler.jsonc`의 database_id 자동 기입),
 DB 마이그레이션 → 빌드 → 배포, 그리고 첫 배포 때 최초 관리자용 **SETUP_TOKEN을 만들어 한 번만 화면에 보여 줍니다**.
 다시 실행하면 업데이트 배포만 합니다. 바뀐 `wrangler.jsonc`는 커밋해 두세요.
 

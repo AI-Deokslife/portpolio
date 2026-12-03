@@ -8,7 +8,7 @@
     "dev": "npm run build && wrangler dev",
     "db:migrate:local": "wrangler d1 migrations apply ai-portfolio --local",
     "db:migrate:remote": "wrangler d1 migrations apply ai-portfolio --remote",
-    "deploy": "bash scripts/deploy.sh",
+    "deploy": "node scripts/deploy.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.worker.json --noEmit",
     "test": "vitest run"
   },

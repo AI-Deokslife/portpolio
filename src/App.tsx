@@ -36,7 +36,6 @@ function Header() {
     <header className="header">
       <div className="header-inner">
         <Link to="/" className="brand">
-          <span className="brand-school">은평메디텍고등학교</span>
           <span className="brand-main">
             <span className="brand-dept">스마트AI과</span> 작품 아카이브
           </span>

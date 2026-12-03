@@ -256,7 +256,7 @@ exportRoutes.get("/admin/backup", async (c) => {
   const stamp = new Date(Date.now() + 9 * 3600 * 1000).toISOString().slice(0, 16).replace(/[-:T]/g, "").replace(/^(\d{8})/, "$1_");
   const name = `백업_${stamp}${withFiles ? "" : "_DB만"}.zip`;
   const readme = [
-    "은평메디텍고등학교 스마트AI과 작품 아카이브 백업",
+    "스마트AI과 작품 아카이브 백업",
     `만든 시각(KST): ${stamp}`,
     `작품 ${(data.works as unknown[]).length}개, 첨부 파일 ${files.length}개${withFiles ? "" : " (이 백업에는 파일 없음)"}`,
     "",

@@ -545,13 +545,8 @@ details.panel .panel { margin: 0; box-shadow: none; border: 0; padding: 0; }
 
 /* 브랜드: 학교명 + 스마트AI과(라임 포인트) */
 .brand { flex-wrap: wrap; gap: 2px 8px; line-height: 1.25; }
-.brand-school { font-size: .82rem; font-weight: 600; color: rgba(255, 255, 255, .82); }
 .brand-main { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .brand-dept { background: var(--accent); color: var(--accent-ink); font-weight: 900; padding: 1px 10px; border-radius: 999px; letter-spacing: -0.01em; }
 .hero-dept { display: inline-block; background: var(--accent); color: var(--accent-ink); padding: 0 .35em; border-radius: 10px; }
 .exhibit-dept { background: #a6ce39; color: #2b1838; padding: 0 .5em; border-radius: 999px; margin: 0 .15em; }
-@media (max-width: 600px) {
-  .brand { flex-direction: column; align-items: flex-start; }
-  .brand::before { display: none; }
-  .brand-school { font-size: .75rem; }
-}
+

@@ -207,3 +207,10 @@ settings       (key, value)   -- 학년도 기준일, 반 운영 여부 등
 - **QR**: 브라우저에서 `qrcode` 라이브러리로 SVG 생성. 주소는 현재 접속 도메인 기준 `/works/{id}`.
 - **과제**: `assignments`(학년도, 대상 학년 또는 전 학년, 마감일은 안내용, 열림/마감). 연결 가능 조건: 이번 학년도 · 열림 · 학생 학년 일치. 이미 연결된 과제는 마감 후에도 유지.
 - **제출 현황**: 그 학년도 기준으로 대상 학년인 재학생 중 해당 과제에 (공동 포함) 연결된 작품이 없는 학생을 계산.
+
+### 13-2. 교사 대신 등록 (3단계 이후 추가)
+
+- `works.created_by`: 교사가 등록한 작품이면 그 교사 ID (학생 등록은 NULL)
+- 교사 API: `GET /api/admin/students/:id/work-options`, `POST /api/admin/students/:id/works`, `PUT /api/admin/works/:id`, 파일 올리기·삭제, `POST /api/admin/works/:id/publish`(필수 항목 + 실명 노출 확인 후 바로 공개, 승인 기록 남김), `GET /api/admin/lookup/:code`(실명)
+- 학년도는 기준 입학년도부터 현재 학년도 사이에서만 선택, 학년은 자동 계산
+- 교사 수정은 재승인 없음. 공동 제작자는 상태와 관계없이 지정 가능

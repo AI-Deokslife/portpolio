@@ -9,6 +9,7 @@ import { adminRoutes } from "./routes/admin";
 import { archiveRoutes } from "./routes/archive";
 import { collectionRoutes } from "./routes/collections";
 import { assignmentRoutes } from "./routes/assignments";
+import { staffWorkRoutes } from "./routes/staffWorks";
 
 const app = new Hono<AppEnv>();
 
@@ -23,6 +24,7 @@ api.route("/auth", authRoutes);
 api.route("/", collectionRoutes);
 api.route("/", assignmentRoutes);
 api.route("/me", meRoutes);
+api.route("/admin", staffWorkRoutes);
 api.route("/admin", adminRoutes);
 api.route("/", publicRoutes);
 api.route("/", archiveRoutes);

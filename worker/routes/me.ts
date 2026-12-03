@@ -1,10 +1,10 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { AppEnv } from "../env";
 import { requireStudentWriter, requireUser } from "../auth";
 import { body, int, optStr, optUrl, str, strList } from "../lib/validate";
 import { checkFile, isFileKind, MAX_FILE_SIZE, MAX_PER_KIND } from "../lib/files";
-import { getOwnWork, markResubmitIfApproved, missingForSubmit, type FileRow } from "../works";
+import { getOwnWork, markResubmitIfApproved, missingForSubmit, type FileRow, type WorkRow } from "../works";
 import { currentClassId, ensureClasses } from "../classes";
 import { publicName, studentCode } from "../lib/mask";
 import { studentStanding, type StatusOverride } from "../lib/school";
@@ -52,7 +52,7 @@ meRoutes.get("/works", async (c) => {
   });
 });
 
-function readWorkFields(b: Record<string, unknown>) {
+export function readWorkFields(b: Record<string, unknown>) {
   return {
     title: str(b.title, "제목", { max: 100 }),
     description: optStr(b.description, "작품 설명", 5000),
@@ -79,7 +79,7 @@ interface CodeStudent {
   is_active: number;
 }
 
-async function findByCode(db: D1Database, code: string): Promise<CodeStudent | null> {
+export async function findByCode(db: D1Database, code: string): Promise<CodeStudent | null> {
   const m = code.match(CODE);
   if (!m) return null;
   return db
@@ -92,15 +92,24 @@ async function findByCode(db: D1Database, code: string): Promise<CodeStudent | n
     .first<CodeStudent>();
 }
 
-/** 공동 제작자 학생코드 → 학생 ID. 재학 중인 다른 학생만 가능 */
-async function resolveCoauthors(db: D1Database, codes: string[], ownerId: number, school: SchoolContext): Promise<number[]> {
+/**
+ * 공동 제작자 학생코드 → 학생 ID. 학생이 넣을 때는 재학 중인 다른 학생만 가능.
+ * 교사가 넣을 때(anyStatus)는 졸업생 등 상태와 관계없이 가능 (지난 작품 아카이브용).
+ */
+export async function resolveCoauthors(
+  db: D1Database,
+  codes: string[],
+  ownerId: number,
+  school: SchoolContext,
+  anyStatus = false,
+): Promise<number[]> {
   const ids: number[] = [];
   for (const code of codes) {
     const s = await findByCode(db, code);
-    if (!s || !s.is_active) throw new HTTPException(400, { message: `학생코드 ${code}에 해당하는 학생이 없습니다.` });
-    if (s.user_id === ownerId) throw new HTTPException(400, { message: "본인은 공동 제작자로 넣을 수 없습니다." });
+    if (!s || (!s.is_active && !anyStatus)) throw new HTTPException(400, { message: `학생코드 ${code}에 해당하는 학생이 없습니다.` });
+    if (s.user_id === ownerId) throw new HTTPException(400, { message: "작품 주인은 공동 제작자로 넣을 수 없습니다." });
     const st = studentStanding(s.base_admission_year, s.status_override, school.schoolYear, school.settings);
-    if (st.status !== "enrolled") throw new HTTPException(400, { message: `${code} 학생은 재학 중이 아닙니다.` });
+    if (!anyStatus && st.status !== "enrolled") throw new HTTPException(400, { message: `${code} 학생은 재학 중이 아닙니다.` });
     if (!ids.includes(s.user_id)) ids.push(s.user_id);
   }
   return ids;
@@ -263,10 +272,24 @@ meRoutes.post("/works/:id{[0-9]+}/withdraw", async (c) => {
 
 meRoutes.post("/works/:id{[0-9]+}/files", async (c) => {
   const user = requireStudentWriter(c);
+  checkUploadSize(c);
+  const work = await getOwnWork(c.env.DB, user, Number(c.req.param("id")));
+  return c.json(await uploadWorkFile(c, work, true));
+});
+
+meRoutes.delete("/works/:id{[0-9]+}/files/:fileId", async (c) => {
+  const user = requireStudentWriter(c);
+  const work = await getOwnWork(c.env.DB, user, Number(c.req.param("id")));
+  return c.json(await deleteWorkFile(c, work, c.req.param("fileId"), false));
+});
+
+export function checkUploadSize(c: Context<AppEnv>) {
   const len = Number(c.req.header("content-length") ?? 0);
   if (len > MAX_FILE_SIZE + 64 * 1024) throw new HTTPException(413, { message: "파일은 20MB 이하만 올릴 수 있습니다." });
-  const work = await getOwnWork(c.env.DB, user, Number(c.req.param("id")));
+}
 
+/** 첨부 파일 올리기. resubmit=true면 공개된 작품은 다시 승인 대기로 (학생 수정) */
+export async function uploadWorkFile(c: Context<AppEnv>, work: WorkRow, resubmit: boolean) {
   const form = await c.req.parseBody();
   const kind = form.kind;
   const file = form.file;
@@ -299,22 +322,24 @@ meRoutes.post("/works/:id{[0-9]+}/files", async (c) => {
     c.env.DB.prepare("UPDATE works SET updated_at = datetime('now') WHERE id = ?").bind(work.id),
   ]);
   if (replace.length) await c.env.FILES.delete(replace.map((r) => r.r2_key));
-  const resubmitted = await markResubmitIfApproved(c.env.DB, work);
-  return c.json({ id, resubmitted });
-});
+  const resubmitted = resubmit ? await markResubmitIfApproved(c.env.DB, work) : false;
+  return { id, resubmitted };
+}
 
-meRoutes.delete("/works/:id{[0-9]+}/files/:fileId", async (c) => {
-  const user = requireStudentWriter(c);
-  const work = await getOwnWork(c.env.DB, user, Number(c.req.param("id")));
+/** 첨부 파일 삭제. staff=true면 교사 수정(재승인 없음, 대표 이미지 삭제 제한 없음) */
+export async function deleteWorkFile(c: Context<AppEnv>, work: WorkRow, fileId: string, staff: boolean) {
   const file = await c.env.DB.prepare("SELECT * FROM work_files WHERE id = ? AND work_id = ?")
-    .bind(c.req.param("fileId"), work.id)
+    .bind(fileId, work.id)
     .first<FileRow>();
   if (!file) throw new HTTPException(404, { message: "파일을 찾을 수 없습니다." });
-  if (file.kind === "cover" && work.status !== "draft" && work.status !== "rejected") {
+  if (!staff && file.kind === "cover" && work.status !== "draft" && work.status !== "rejected") {
     throw new HTTPException(400, { message: "대표 이미지는 삭제 대신 새 이미지로 교체해 주세요." });
+  }
+  if (staff && file.kind === "cover" && work.status === "approved") {
+    throw new HTTPException(400, { message: "공개 중인 작품의 대표 이미지는 삭제 대신 교체해 주세요." });
   }
   await c.env.DB.prepare("DELETE FROM work_files WHERE id = ?").bind(file.id).run();
   await c.env.FILES.delete(file.r2_key);
-  const resubmitted = await markResubmitIfApproved(c.env.DB, work);
-  return c.json({ ok: true, resubmitted });
-});
+  const resubmitted = staff ? false : await markResubmitIfApproved(c.env.DB, work);
+  return { ok: true, resubmitted };
+}

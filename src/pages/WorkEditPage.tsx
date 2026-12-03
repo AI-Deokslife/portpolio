@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, errorMessage, fileUrl, formatSize, type Assignment, type FileKind, type WorkDetail, type WorkFile } from "../api";
+import { api, errorMessage, fileUrl, formatSize, standingLabel, type Assignment, type FileKind, type StudentStatus, type WorkDetail, type WorkFile } from "../api";
 import { StatusBadge, TagInput } from "../components";
 
 const AI_SUGGESTIONS = ["ChatGPT", "Claude", "Gemini", "GitHub Copilot", "Cursor", "Midjourney", "Suno"];
@@ -40,8 +40,18 @@ const EMPTY: Form = {
   assignmentId: null,
 };
 
-export default function WorkEditPage() {
-  const { id } = useParams();
+interface StaffOptions {
+  student: { id: number; name: string; code: string; status: StudentStatus; grade: number };
+  years: { schoolYear: number; grade: number }[];
+}
+
+/** 작품 등록·수정. staff=true면 교사가 학생 대신 등록·수정 (바로 공개 가능, 재승인 없음) */
+export default function WorkEditPage({ staff = false }: { staff?: boolean }) {
+  const { id, sid } = useParams();
+  const base = staff ? "/api/admin/works" : "/api/me/works";
+  const [options, setOptions] = useState<StaffOptions | null>(null);
+  const [schoolYear, setSchoolYear] = useState<number | null>(null);
+  const [nameChecked, setNameChecked] = useState(false);
   const navigate = useNavigate();
   const [form, setForm] = useState<Form>(EMPTY);
   const [work, setWork] = useState<WorkDetail | null>(null);
@@ -50,12 +60,43 @@ export default function WorkEditPage() {
   const [busy, setBusy] = useState(false);
   const [assignments, setAssignments] = useState<Assignment[]>([]);
 
+  // 교사 대신 등록: 학생 정보와 고를 수 있는 학년도
   useEffect(() => {
+    if (!staff || id || !sid) return;
     api
-      .get<{ assignments: Assignment[] }>("/api/me/assignments")
-      .then((r) => setAssignments(r.assignments))
+      .get<StaffOptions>(`/api/admin/students/${sid}/work-options`)
+      .then((r) => {
+        setOptions(r);
+        setSchoolYear(r.years[0]?.schoolYear ?? null);
+      })
+      .catch((e) => setError(errorMessage(e)));
+  }, [staff, id, sid]);
+
+  const targetYear = staff ? (id ? work?.schoolYear : schoolYear) : null;
+  const targetGrade = staff ? (id ? work?.grade : options?.years.find((y) => y.schoolYear === schoolYear)?.grade) : null;
+
+  useEffect(() => {
+    if (!staff) {
+      api
+        .get<{ assignments: Assignment[] }>("/api/me/assignments")
+        .then((r) => setAssignments(r.assignments))
+        .catch(() => {});
+      return;
+    }
+    if (!targetYear) return;
+    // 교사: 그 학년도의 과제 중 학년이 맞는 것 (마감된 과제도 연결 가능)
+    api
+      .get<{ assignments: Assignment[] }>(`/api/admin/assignments?year=${targetYear}`)
+      .then((r) => setAssignments(r.assignments.filter((a) => a.schoolYear === targetYear && (a.grade == null || a.grade === targetGrade))))
       .catch(() => {});
-  }, []);
+  }, [staff, targetYear, targetGrade]);
+
+  /** 첨부 파일만 다시 불러오기 (입력 중인 글은 그대로 둔다) */
+  const refreshFiles = async () => {
+    if (!id) return;
+    const { work: w } = await api.get<{ work: WorkDetail }>(`/api/works/${id}`);
+    setWork(w);
+  };
 
   const load = async () => {
     if (!id) return;
@@ -100,13 +141,19 @@ export default function WorkEditPage() {
     setMessage("");
     try {
       if (id) {
-        const r = await api.put<{ resubmitted: boolean }>(`/api/me/works/${id}`, payload());
+        const r = await api.put<{ resubmitted: boolean }>(`${base}/${id}`, payload());
         await load();
         setMessage("저장했습니다.");
         notifyResubmit(r);
       } else {
-        const r = await api.post<{ id: number }>("/api/me/works", payload());
-        navigate(`/me/works/${r.id}/edit`, { replace: true });
+        if (staff) {
+          if (!schoolYear) throw new Error("학년도를 선택해 주세요.");
+          const r = await api.post<{ id: number }>(`/api/admin/students/${sid}/works`, { ...payload(), schoolYear });
+          navigate(`/admin/works/${r.id}/edit`, { replace: true });
+        } else {
+          const r = await api.post<{ id: number }>("/api/me/works", payload());
+          navigate(`/me/works/${r.id}/edit`, { replace: true });
+        }
       }
     } catch (err) {
       setError(errorMessage(err));
@@ -130,12 +177,27 @@ export default function WorkEditPage() {
     }
   }
 
-  async function action(fn: () => Promise<unknown>, after?: () => void) {
+  async function publish() {
+    setBusy(true);
+    setError("");
+    try {
+      await api.put(`${base}/${id}`, payload());
+      await api.post(`/api/admin/works/${id}/publish`, { nameExposureChecked: nameChecked });
+      await load();
+      setMessage("공개했습니다.");
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function action(fn: () => Promise<unknown>, after?: () => unknown) {
     setBusy(true);
     setError("");
     try {
       await fn();
-      after ? after() : await load();
+      await (after ? after() : load());
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -149,27 +211,62 @@ export default function WorkEditPage() {
   return (
     <div className="edit">
       <div className="page-head">
-        <h1>{id ? "작품 수정" : "새 작품 등록"}</h1>
+        <h1>{staff ? (id ? "작품 수정 (교사)" : "학생 대신 작품 등록") : id ? "작품 수정" : "새 작품 등록"}</h1>
         {status && <StatusBadge status={status} />}
       </div>
 
-      {work?.review?.result === "rejected" && status === "rejected" && (
+      {staff && (
+        <div className="notice small">
+          {id && work ? (
+            <>
+              제작: <strong>{work.authors.map((a) => a.name).join(", ")}</strong> · {work.schoolYear}학년도 {work.grade}학년 작품
+              {work.createdByTeacher && ` · ${work.createdByTeacher} 선생님이 등록`}
+            </>
+          ) : options ? (
+            <>
+              <strong>
+                {options.student.name} ({options.student.code})
+              </strong>{" "}
+              · 현재 {standingLabel(options.student.status, options.student.grade)} 학생의 이름으로 등록합니다.
+            </>
+          ) : (
+            "불러오는 중…"
+          )}
+          <div className="muted">
+            교사가 수정한 내용은 다시 승인할 필요가 없습니다. 작성 중인 작품은 아래 <strong>공개하기</strong>로 바로 공개합니다.
+          </div>
+        </div>
+      )}
+
+      {!staff && work?.review?.result === "rejected" && status === "rejected" && (
         <div className="notice notice-error">
           <strong>반려 사유:</strong> {work.review.reason}
           <div className="small">내용을 고친 뒤 다시 승인 요청하세요.</div>
         </div>
       )}
-      {status === "approved" && (
+      {!staff && status === "approved" && (
         <div className="notice small">
           공개 중인 작품입니다. 글 내용 수정은 바로 반영되지만, <strong>링크나 파일을 바꾸면 다시 승인</strong>을 받아야 합니다.
         </div>
       )}
       <div className="notice notice-warn small">
-        ⚠ 이름이 드러나지 않게 해 주세요: 파일 안의 이름, 코드 주석(작성자), 스크린샷 속 이름, 실명이 들어간 주소 등은 반려될 수
-        있습니다.
+        ⚠ 이름이 드러나지 않게 해 주세요: 파일 안의 이름, 코드 주석(작성자), 스크린샷 속 이름, 실명이 들어간 주소 등은{" "}
+        {staff ? "공개 전에 지워 주세요." : "반려될 수 있습니다."}
       </div>
 
       <form className="panel" onSubmit={save}>
+        {staff && !id && options && (
+          <label>
+            학년도 *
+            <select value={schoolYear ?? ""} onChange={(e) => setSchoolYear(Number(e.target.value))}>
+              {options.years.map((y) => (
+                <option key={y.schoolYear} value={y.schoolYear}>
+                  {y.schoolYear}학년도 ({y.grade}학년 때 작품)
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label>
           제목 *
           <input value={form.title} onChange={(e) => set("title", e.target.value)} maxLength={100} required />
@@ -232,8 +329,12 @@ export default function WorkEditPage() {
           <span>
             공동 제작자 <span className="muted small">(팀 프로젝트일 때 친구의 학생코드 입력, 예: 2026-03 · 최대 5명)</span>
           </span>
-          <CoauthorInput value={form.coauthors} onChange={(v) => set("coauthors", v)} />
-          {status === "approved" && <span className="muted small">공동 제작자를 바꾸면 다시 승인을 받아야 합니다.</span>}
+          <CoauthorInput
+            value={form.coauthors}
+            onChange={(v) => set("coauthors", v)}
+            lookup={staff ? "/api/admin/lookup" : "/api/me/lookup"}
+          />
+          {!staff && status === "approved" && <span className="muted small">공동 제작자를 바꾸면 다시 승인을 받아야 합니다.</span>}
         </div>
         <label>
           GitHub 저장소 링크 <span className="muted small">(본인과 선생님만 볼 수 있음)</span>
@@ -247,12 +348,23 @@ export default function WorkEditPage() {
           <button className="btn" disabled={busy}>
             {id ? "저장" : "저장하고 파일 올리기"}
           </button>
-          {id && editableForSubmit && (
+          {staff && id && status !== "approved" && (
+            <>
+              <label className="check">
+                <input type="checkbox" checked={nameChecked} onChange={(e) => setNameChecked(e.target.checked)} />
+                <span>파일·스크린샷·코드에 실명이 드러나지 않는 것을 확인했습니다.</span>
+              </label>
+              <button type="button" className="btn btn-primary" disabled={busy || !nameChecked} onClick={publish}>
+                저장하고 공개하기
+              </button>
+            </>
+          )}
+          {!staff && id && editableForSubmit && (
             <button type="button" className="btn btn-primary" disabled={busy} onClick={submit}>
               저장하고 승인 요청
             </button>
           )}
-          {id && status === "pending" && !work?.approvedAt && (
+          {!staff && id && status === "pending" && !work?.approvedAt && (
             <button
               type="button"
               className="btn btn-ghost"
@@ -280,27 +392,30 @@ export default function WorkEditPage() {
                   const fd = new FormData();
                   fd.append("kind", slot.kind);
                   fd.append("file", file);
-                  const r = await api.post<{ resubmitted: boolean }>(`/api/me/works/${id}/files`, fd);
+                  const r = await api.post<{ resubmitted: boolean }>(`${base}/${id}/files`, fd);
                   notifyResubmit(r);
-                })
+                }, refreshFiles)
               }
               onDelete={(f) =>
                 confirm("이 파일을 삭제할까요?") &&
-                action(async () => notifyResubmit(await api.del<{ resubmitted: boolean }>(`/api/me/works/${id}/files/${f.id}`)))
+                action(async () => notifyResubmit(await api.del<{ resubmitted: boolean }>(`${base}/${id}/files/${f.id}`)), refreshFiles)
               }
             />
           ))}
         </section>
       )}
 
-      {id && work && status !== "approved" && (
+      {id && work && (staff || status !== "approved") && (
         <div className="right">
           <button
             className="btn btn-danger btn-sm"
             disabled={busy}
             onClick={() =>
               confirm("작품을 삭제할까요? 되돌릴 수 없습니다.") &&
-              action(() => api.del(`/api/me/works/${id}`), () => navigate("/me/works"))
+              action(
+                () => api.del(staff ? `/api/admin/works/${id}` : `/api/me/works/${id}`),
+                () => navigate(staff ? "/admin/students" : "/me/works"),
+              )
             }
           >
             작품 삭제
@@ -314,9 +429,11 @@ export default function WorkEditPage() {
 function CoauthorInput({
   value,
   onChange,
+  lookup,
 }: {
   value: { code: string; name: string }[];
   onChange: (v: { code: string; name: string }[]) => void;
+  lookup: string;
 }) {
   const [code, setCode] = useState("");
   const [err, setErr] = useState("");
@@ -329,7 +446,7 @@ function CoauthorInput({
     setBusy(true);
     setErr("");
     try {
-      const r = await api.get<{ code: string; name: string }>(`/api/me/lookup/${encodeURIComponent(c)}`);
+      const r = await api.get<{ code: string; name: string }>(`${lookup}/${encodeURIComponent(c)}`);
       if (!value.some((v) => v.code === r.code)) onChange([...value, r]);
       setCode("");
     } catch (e) {

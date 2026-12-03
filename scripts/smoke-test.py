@@ -43,7 +43,7 @@ class Client:
         except Exception:
             return status, body
 
-    def upload(self, work_id, kind, filename, content):
+    def upload(self, work_id, kind, filename, content, base="/api/me/works"):
         boundary = uuid.uuid4().hex
         parts = (
             f'--{boundary}\r\nContent-Disposition: form-data; name="kind"\r\n\r\n{kind}\r\n'
@@ -51,7 +51,7 @@ class Client:
             f"Content-Type: application/octet-stream\r\n\r\n"
         ).encode() + content + f"\r\n--{boundary}--\r\n".encode()
         status, body, _ = self.req(
-            "POST", f"/api/me/works/{work_id}/files", raw=parts,
+            "POST", f"{base}/{work_id}/files", raw=parts,
             headers={"content-type": f"multipart/form-data; boundary={boundary}"},
         )
         return status, json.loads(body)
@@ -405,6 +405,42 @@ check("비공개 컬렉션도 교사는 전시 가능", s == 200 and b["collecti
 check("교사 화면의 전시·인쇄 데이터도 이름 가림", all("○" in w["author"] for w in b["works"]), b)
 s, b = anon.json("GET", "/api/collections")
 check("공개 목록에 비공개 제외", all(c["id"] != fid for c in b["collections"]), b)
+
+print("[교사 대신 등록]")
+gid = by["s2023001"]["id"]
+s, b = co.json("GET", f"/api/admin/students/{gid}/work-options")
+check("학생은 대신 등록 불가", s == 403, b)
+s, b = teacher.json("GET", f"/api/admin/students/{gid}/work-options")
+check("졸업생 재학 학년도 목록", [y["schoolYear"] for y in b["years"]] == [2025, 2024, 2023] and b["student"]["name"] == "남궁민수", b)
+fields = {"title": "졸업생 지난 작품", "description": "교사가 대신 올림", "aiTools": ["ChatGPT"], "aiProcess": "과정", "techTags": ["Python"]}
+s, b = teacher.json("POST", f"/api/admin/students/{gid}/works", {**fields, "schoolYear": 2026})
+check("재학하지 않은 학년도 거부", s == 400, b)
+s, b = teacher.json("POST", f"/api/admin/students/{gid}/works", {**fields, "schoolYear": 2024, "coauthorCodes": ["2026-03"]})
+check("졸업생 이름으로 대신 등록", s == 200, b)
+tw = b["id"]
+s, b = teacher.json("POST", f"/api/admin/works/{tw}/publish", {"nameExposureChecked": True})
+check("대표 이미지 없으면 공개 불가", s == 400 and "대표 이미지" in b.get("error", ""), b)
+s, b = teacher.upload(tw, "cover", "c.png", PNG, base="/api/admin/works")
+check("교사 파일 업로드", s == 200, b)
+s, b = teacher.json("POST", f"/api/admin/works/{tw}/publish", {})
+check("실명 확인 체크 없으면 공개 불가", s == 400, b)
+s, b = teacher.json("POST", f"/api/admin/works/{tw}/publish", {"nameExposureChecked": True})
+check("교사가 바로 공개", s == 200, b)
+s, b = anon.json("GET", f"/api/works/{tw}")
+w = b.get("work", {})
+check("공개 화면: 2024학년도 2학년·이름 가림·등록 교사 숨김",
+      s == 200 and w["grade"] == 2 and w["schoolYear"] == 2024 and "남궁민수" not in json.dumps(w, ensure_ascii=False) and w["createdByTeacher"] is None, w)
+s, b = teacher.json("GET", f"/api/works/{tw}")
+check("교사에게 등록 교사 표시", b["work"]["createdByTeacher"] == "박선생" and b["work"]["canStaffEdit"], b["work"].get("createdByTeacher"))
+s, b = grad.json("GET", "/api/me/works")
+check("졸업생 내 작품에 표시", any(x["id"] == tw for x in b["works"]), b)
+s, b = co.json("GET", "/api/me/works")
+check("공동 제작자 내 작품에 표시", any(x["id"] == tw for x in b["works"]), b)
+s, b = teacher.json("PUT", f"/api/admin/works/{tw}", {**fields, "title": "제목 수정", "demoUrl": "https://example.com"})
+s2, b2 = anon.json("GET", f"/api/works/{tw}")
+check("교사 수정은 재승인 없이 유지", s == 200 and b2["work"]["status"] == "approved" and b2["work"]["title"] == "제목 수정", b2)
+s, b = teacher.json("GET", "/api/admin/lookup/2023-01")
+check("교사용 학생코드 확인은 실명·상태", s == 200 and "남궁민수" in b["name"] and "졸업" in b["name"], b)
 
 print()
 print("실패 0건 🎉" if failures == 0 else f"실패 {failures}건")

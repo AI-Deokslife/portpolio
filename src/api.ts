@@ -94,6 +94,8 @@ export interface WorkDetail {
   hasSource: boolean;
   canDownload: boolean;
   canEdit: boolean;
+  canStaffEdit: boolean;
+  createdByTeacher: string | null;
   review: null | { result: string; reason: string | null; created_at: string; teacher_name: string | null };
   assignment: null | { id: number; title: string };
 }

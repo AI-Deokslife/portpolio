@@ -178,7 +178,11 @@ export default function WorkDetailPage() {
       {staff && (
         <section className="staff-box">
           <h2>교사 도구</h2>
+          {work.createdByTeacher && <p className="muted small">{work.createdByTeacher} 선생님이 학생 대신 등록한 작품입니다.</p>}
           <div className="row">
+            <Link className="btn btn-sm" to={`/admin/works/${work.id}/edit`}>
+              교사 수정
+            </Link>
             {work.status === "approved" && (
               <button
                 className="btn btn-sm"

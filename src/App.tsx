@@ -150,6 +150,8 @@ export default function App() {
           <Route path="/admin/reviews" element={<Guard role="staff"><ReviewsPage /></Guard>} />
           <Route path="/admin/students" element={<Guard role="staff"><StudentsPage /></Guard>} />
           <Route path="/admin/classes" element={<Guard role="staff"><ClassesPage /></Guard>} />
+          <Route path="/admin/students/:sid/works/new" element={<Guard role="staff"><WorkEditPage staff key="staff-new" /></Guard>} />
+          <Route path="/admin/works/:id/edit" element={<Guard role="staff"><WorkEditPage staff key="staff-edit" /></Guard>} />
           <Route path="/admin/assignments" element={<Guard role="staff"><AssignmentsPage /></Guard>} />
           <Route path="/admin/collections" element={<Guard role="staff"><AdminCollectionsPage /></Guard>} />
           <Route path="/admin/collections/:id" element={<Guard role="staff"><AdminCollectionEditPage /></Guard>} />

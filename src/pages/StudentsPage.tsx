@@ -173,7 +173,10 @@ export default function StudentsPage() {
                       </button>{" "}
                       <button className="link-btn small" onClick={() => resetPassword(s)}>
                         비번 초기화
-                      </button>
+                      </button>{" "}
+                      <Link className="small" to={`/admin/students/${s.id}/works/new`}>
+                        작품 등록
+                      </Link>
                     </td>
                   </tr>
                 ))}

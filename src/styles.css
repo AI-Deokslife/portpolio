@@ -499,3 +499,4 @@ details.panel .panel { margin: 0; box-shadow: none; border: 0; padding: 0; }
   .print-card { height: 132mm; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .print-sticker, .print-cover { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+.file-slot-disabled { opacity: .55; }

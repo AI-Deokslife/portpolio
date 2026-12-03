@@ -346,7 +346,7 @@ export default function WorkEditPage({ staff = false }: { staff?: boolean }) {
 
         <div className="row">
           <button className="btn" disabled={busy}>
-            {id ? "저장" : "저장하고 파일 올리기"}
+            {id ? "저장" : "저장하고 파일 올리기 →"}
           </button>
           {staff && id && status !== "approved" && (
             <>
@@ -377,6 +377,28 @@ export default function WorkEditPage({ staff = false }: { staff?: boolean }) {
           {id && <Link to={`/works/${id}`}>미리보기</Link>}
         </div>
       </form>
+
+      {!id && (
+        <section className="panel">
+          <h2>첨부 파일 <span className="muted small">(파일당 20MB 이하)</span></h2>
+          <div className="notice notice-warn">
+            📎 대표 이미지·스크린샷·영상·소스코드는 <strong>위의 "저장하고 파일 올리기"를 한 번 누른 뒤</strong> 이 자리에서 올릴 수
+            있습니다. (제목만 써도 저장됩니다)
+          </div>
+          {FILE_SLOTS.map((slot) => (
+            <div key={slot.kind} className="file-slot file-slot-disabled">
+              <div className="file-slot-head">
+                <div>
+                  <strong>{slot.label}</strong> <span className="muted small">{slot.help}</span>
+                </div>
+                <button type="button" className="btn btn-sm" disabled>
+                  저장 후 선택
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
 
       {id && work && (
         <section className="panel">

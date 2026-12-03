@@ -68,7 +68,7 @@ export default function GalleryPage() {
     <div>
       <section className="hero">
         <h1>
-          우리 학과 학생들의 <em>AI 작품</em>
+          <span className="hero-dept">스마트AI과</span> 학생들의 <em>AI 작품</em>
         </h1>
         <p className="muted">학생들이 생성형 AI를 활용해 직접 기획하고 만든 작품을 모았습니다.</p>
       </section>

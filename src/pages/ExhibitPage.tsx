@@ -82,7 +82,9 @@ export default function ExhibitPage() {
   return (
     <div className={`exhibit ${showControls ? "" : "hide-cursor"}`} onMouseMove={poke} onClick={poke}>
       <header className="exhibit-top">
-        <span className="exhibit-brand">● 학과 AI 작품 아카이브</span>
+        <span className="exhibit-brand">
+          ● 은평메디텍고등학교 <span className="exhibit-dept">스마트AI과</span> 작품 아카이브
+        </span>
         <span className="exhibit-collection">
           {KIND_LABEL[collection.kind]} · {collection.title}
         </span>

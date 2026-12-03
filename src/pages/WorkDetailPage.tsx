@@ -87,7 +87,7 @@ export default function WorkDetailPage() {
 
       <div className="detail-actions">
         {work.demoUrl && (
-          <a className="btn btn-primary" href={work.demoUrl} target="_blank" rel="noopener noreferrer nofollow">
+          <a className="btn btn-accent" href={work.demoUrl} target="_blank" rel="noopener noreferrer nofollow">
             ▶ 체험하기
           </a>
         )}

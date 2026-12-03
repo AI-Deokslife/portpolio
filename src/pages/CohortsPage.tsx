@@ -24,7 +24,9 @@ export default function CohortsPage() {
   return (
     <div>
       <section className="hero">
-        <h1>기수관</h1>
+        <h1>
+          학번별 <em>기수관</em>
+        </h1>
         <p className="muted">입학년도별로 학생들이 재학 중에 만든 작품을 모았습니다. 졸업한 기수의 작품도 계속 보관됩니다.</p>
       </section>
       {error && <p className="error">{error}</p>}

@@ -23,12 +23,13 @@ export function Cover({ id, alt }: { id: string | null; alt: string }) {
 export function WorkCard({ w }: { w: WorkCardData }) {
   return (
     <Link to={`/works/${w.id}`} className="card work-card">
+      <span className="card-sticker">{w.grade}학년</span>
       <Cover id={w.coverId} alt={w.title} />
       <div className="card-body">
         <div className="card-title">{w.title}</div>
         <div className="muted small">
           {w.author}
-          {w.coauthors > 0 && ` 외 ${w.coauthors}명`} · {w.grade}학년 작품
+          {w.coauthors > 0 && ` 외 ${w.coauthors}명`} · {w.cohort}학번
         </div>
         <div className="tags">
           {w.techTags.slice(0, 4).map((t) => (

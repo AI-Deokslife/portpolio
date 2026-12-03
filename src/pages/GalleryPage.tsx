@@ -62,7 +62,9 @@ export default function GalleryPage() {
   return (
     <div>
       <section className="hero">
-        <h1>우리 학과 학생들의 AI 작품</h1>
+        <h1>
+          우리 학과 학생들의 <em>AI 작품</em>
+        </h1>
         <p className="muted">학생들이 생성형 AI를 활용해 직접 기획하고 만든 작품을 모았습니다.</p>
       </section>
 

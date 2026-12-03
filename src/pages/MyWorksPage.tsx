@@ -50,7 +50,7 @@ export default function MyWorksPage() {
             </Link>
           )}
           {canWrite && (
-            <Link to="/me/works/new" className="btn btn-primary">
+            <Link to="/me/works/new" className="btn btn-accent">
               + 새 작품 등록
             </Link>
           )}

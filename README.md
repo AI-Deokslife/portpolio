@@ -51,26 +51,18 @@
 
 ## 처음 배포하기
 
-Cloudflare 계정에 로그인되어 있어야 합니다 (`npx wrangler login`).
+Node.js 20 이상이 설치된 컴퓨터에서:
 
 ```bash
+git clone <저장소 주소> && cd portpolio
 npm install
-
-# 1) D1 데이터베이스 만들기 → 출력된 database_id를 wrangler.jsonc에 붙여넣기
-npx wrangler d1 create ai-portfolio
-
-# 2) R2 버킷 만들기 (공개 접근은 켜지 마세요)
-npx wrangler r2 bucket create ai-portfolio-files
-
-# 3) 테이블 만들기
-npm run db:migrate:remote
-
-# 4) 최초 관리자 생성용 비밀 값 설정 (아무도 모르는 긴 문자열)
-npx wrangler secret put SETUP_TOKEN
-
-# 5) 배포
-npm run deploy
+npx wrangler login        # 브라우저가 열리면 Cloudflare 계정으로 허용
+npm run deploy            # = bash scripts/deploy.sh
 ```
+
+`scripts/deploy.sh`가 하는 일: D1 데이터베이스·R2 버킷이 없으면 만들고(`wrangler.jsonc`의 database_id 자동 기입),
+DB 마이그레이션 → 빌드 → 배포, 그리고 첫 배포 때 최초 관리자용 **SETUP_TOKEN을 만들어 한 번만 화면에 보여 줍니다**.
+다시 실행하면 업데이트 배포만 합니다. 바뀐 `wrangler.jsonc`는 커밋해 두세요.
 
 배포 후 `https://<사이트 주소>/setup` 에 접속해 SETUP_TOKEN을 입력하고 최고 관리자 계정을 만듭니다.
 이 화면은 최고 관리자가 한 명이라도 생기면 더 이상 동작하지 않습니다.
